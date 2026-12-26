@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="description" content="祥和颐养中心实训项目 · 客户端与管理端交互原型。五种角色可切换，仅供使用模拟数据试用。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2048%2048%22%20fill%3D%22none%22%3E%3Ccircle%20cx%3D%2224%22%20cy%3D%2210%22%20r%3D%226.2%22%20fill%3D%22%23eda743%22%2F%3E%3Cpath%20d%3D%22M21%2039C8%2037%203%2028%203%2013c13%201%2022%2010%2018%2026Z%22%20fill%3D%22%23429873%22%2F%3E%3Cpath%20d%3D%22M25%2041C41%2037%2046%2027%2045%2010%2033%2012%2025%2023%2025%2041Z%22%20fill%3D%22%2314614e%22%2F%3E%3Cpath%20d%3D%22M10%2023c4%202%208%207%2011%2015m16-17c-4%204-9%2012-11%2018%22%20stroke%3D%22%23fff%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E%0A">
+<title>横竖屏预览 · 祥和颐养中心</title>
+<style>
+:root{color-scheme:light;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#183f36;font-synthesis:none}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;display:grid;grid-template-rows:auto 1fr;background:radial-gradient(circle,#29473416 1px,transparent 1.15px) 0 0 /19px 19px,#eff1ed}
+header{background:#fff;box-shadow:0 1px 0 #143f2c19}
+.row{width:min(1440px,100%);padding:10px 26px;display:flex;gap:12px;align-items:center;margin:auto;justify-content:space-between}
+.row+.row{border-top:1px solid #eaf0eb;padding-block:8px}
+b,button,a,nav,.devices,.sizes,.meta{display:flex;align-items:center;justify-content:center}
+b{gap:10px;font-size:17px;font-weight:670;letter-spacing:.02em}
+b svg{width:31px;height:33px}
+a,button{cursor:pointer;gap:6px;text-decoration:none;border:0;margin:0;line-height:1.2;padding:0 14px;font:inherit;font-size:14px;white-space:nowrap;min-height:36px;color:#475f57;background:transparent;border-radius:8px;touch-action:manipulation}
+a{font-weight:600;color:#10664e;padding-inline:10px}
+a:hover,button:hover{background:#e6f0eb;color:#124938}
+a:focus-visible,button:focus-visible{outline:3px solid #f3b759;outline-offset:2px}
+svg{fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;height:18px;width:18px}
+.devices{gap:14px}
+.sizes{gap:3px;padding:3px;background:#f1f4f1;border-radius:11px}
+.sizes button[aria-pressed=true]{background:#fff;color:#0d634a;box-shadow:0 1px 4px #22443321;font-weight:600}
+#rotate{border:1px solid #d6e2db;color:#125e49;min-height:40px}
+.role{gap:6px}
+.role button[aria-pressed=true]{color:white;background:#14684f}
+.sep{height:18px;border-left:1px solid #dae3dd;margin:0 8px}
+.meta{gap:12px;font-variant-numeric:tabular-nums;font-size:13px;color:#526c62}
+#zoom{border-left:1px solid #d6e2db;padding-left:12px}
+main{min-height:0;min-width:0;position:relative;overflow:hidden}
+#shell{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);border-radius:14px;border:1px solid #becac1;box-shadow:0 12px 40px #1c373314,0 2px 8px #1c37330d;overflow:hidden;background:white;box-sizing:content-box}
+#shell:not(.pc){border:5px solid #213c35;border-radius:23px;box-shadow:0 15px 50px #0f2d2121,0 3px 8px #1c37331f}
+#shell.pad{border-radius:17px}
+iframe{display:block;border:none;transform-origin:left top;color-scheme:light}
+@media(max-width:800px){
+ .row{gap:6px;padding:8px 14px}b{font-size:16px;gap:6px}.devices{gap:7px}a,button{font-size:13px;padding:0 10px}.role{gap:2px}.meta{font-size:12px;gap:8px}.sep{margin-inline:4px}#zoom{display:none}
+}
+@media(max-width:663px){
+ .row{padding:6px 12px;flex-wrap:wrap}.devices{order:3;width:100%}.sizes{flex:1}.sizes button{flex:1;min-height:32px}b{font-size:15px}b svg{width:25px;height:27px}.row+.row{padding:5px 8px 7px}.meta{display:none}.role{margin:auto;width:100%;justify-content:center}.role button{padding-inline:8px;min-height:34px;flex:1}.sep{margin:0 1px}
+}
+@media(max-height:510px) and (orientation:landscape){
+ header{display:flex;align-items:center;justify-content:center}
+ b,.meta,.devices svg:not(#rotate svg){display:none}
+ .row,.row+.row{width:auto;padding:4px;gap:4px;margin:0;border:0}
+ button,a{font-size:13px;padding:0 8px;min-height:32px}a{font-size:0;gap:0}#rotate{font-size:0;gap:0;min-height:34px}.sizes button{min-height:30px}.role{gap:1px}.devices{width:auto;gap:6px;order:0}
+}
+@media(max-width:355px){.sizes button,.role button{padding-inline:5px}.devices button{gap:3px}.role button{font-size:12px}}
+</style>
+</head>
+<body>
+<header>
+<div class="row">
+ <b><svg style="stroke:none" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none"><circle cx="24" cy="10" r="6.2" fill="#eda743"/><path d="M21 39C8 37 3 28 3 13c13 1 22 10 18 26Z" fill="#429873"/><path d="M25 41C41 37 46 27 45 10 33 12 25 23 25 41Z" fill="#14614e"/><path d="M10 23c4 2 8 7 11 15m16-17c-4 4-9 12-11 18" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>
+横竖屏预览</b>
+ <div class="devices">
+  <div class="sizes" role="group" aria-label="设备尺寸">
+    <button data-mode="pc"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></svg>电脑</button>
+    <button data-mode="pad"><svg viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M11 18h2"/></svg>平板</button>
+    <button data-mode="phone"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11.5 18h1"/></svg>手机</button>
+  </div>
+  <button id="rotate" title="切换横竖屏" aria-label="切换横竖屏"><svg viewBox="0 0 24 24"><path d="M21 9a9.5 9.5 0 0 0-16-4L3 7m0-5v5h5M3 15a9.5 9.5 0 0 0 16 4l2-2m0 5v-5h-5"/></svg>旋转</button>
+ </div>
+ <a href="../" id="open" target="_blank" rel="noopener" aria-label="单独打开当前页面">单独打开<svg viewBox="0 0 24 24"><path d="M7 17 18 6M8 6h10v10"/></svg></a>
+</div>
+<div class="row">
+ <nav class="role" aria-label="切换角色">
+  <button data-role="family" aria-pressed="true">家属</button>
+  <button data-role="elder">长者</button>
+  <i class="sep"></i>
+  <button data-role="desk">前台</button>
+  <button data-role="care">护理员</button>
+  <button data-role="admin">院方管理员</button>
+ </nav>
+ <div class="meta"><span id="size"></span><span id="zoom"></span></div>
+</div>
+</header>
+<main>
+ <div id="shell"><iframe id="demo" title="祥和颐养中心交互原型"></iframe></div>
+</main>
+<noscript>请启用 JavaScript 后打开预览。</noscript>
+<script>
+const one=s=>document.querySelector(s)
+const frame=one('#demo'), stage=one('main'), shell=one('#shell'), screens={pc:[1366,820],pad:[768,1024],phone:[390,844]}
+const roles=[...document.querySelectorAll('[data-role]')], devices=[...document.querySelectorAll('[data-mode]')]
+let mode=innerWidth<680||innerHeight<=510?'phone':innerWidth<1050?'pad':'pc', flipped=mode==='phone'&&innerWidth>innerHeight
+function fit(){
+ const [w,h]=flipped?[...screens[mode]].reverse():screens[mode]
+ const gap=innerWidth<700||innerHeight<510?26:46
+ const scale=Math.max(.05,Math.min((stage.clientWidth-gap)/w,(stage.clientHeight-gap)/h,mode==='pc'?1.18:1))
+ shell.className=mode
+ shell.style.width=(w*scale)+'px';shell.style.height=(h*scale)+'px'
+ frame.width=w;frame.height=h;frame.style.transform='scale('+scale+')'
+ one('#size').textContent=(w>h?'横屏':'竖屏')+' · '+w+' × '+h
+ one('#zoom').textContent=Math.round(scale*100)+'%'
+ devices.forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode))
+}
+function markRole(r,p='home'){
+ if(!roles.some(b=>b.dataset.role===r)||!/^[a-z]+$/.test(p))return
+ roles.forEach(b=>b.setAttribute('aria-pressed',b.dataset.role===r))
+ one('#open').href='../#'+r+'/'+p
+ history.replaceState(null,'','#'+r+'/'+p)
+}
+function go(r){markRole(r);frame.src='../#'+r+'/home'}
+window.addEventListener('message',e=>{
+ if(e.origin===location.origin&&e.source===frame.contentWindow&&e.data?.type==='xianghe-preview')markRole(e.data.role,e.data.page)
+})
+devices.forEach(b=>b.addEventListener('click',()=>{if(mode!==b.dataset.mode){mode=b.dataset.mode;flipped=false;fit()}}))
+roles.forEach(b=>b.addEventListener('click',()=>go(b.dataset.role)))
+one('#rotate').addEventListener('click',()=>{flipped=!flipped;fit()})
+new ResizeObserver(fit).observe(stage)
+fit()
+const [r0,p0]=location.hash.slice(1).split('/')
+if(roles.some(b=>b.dataset.role===r0)&&/^[a-z]+$/.test(p0||'')){
+ markRole(r0,p0);frame.src='../#'+r0+'/'+p0
+} else go('family')
+</script>
+</body></html>
