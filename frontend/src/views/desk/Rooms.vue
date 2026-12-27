@@ -1,0 +1,153 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { BedSingle, ChevronRight, DoorOpen, Plus, Search } from 'lucide-vue-next'
+import type { Bed } from '../../types'
+import { codeOf } from './people'
+
+const props = defineProps<{ beds: Bed[]; floor: number }>()
+const emit = defineEmits<{ choose: [bed: Bed]; 'update:floor': [floor: number] }>()
+const query = ref('')
+const status = ref('')
+const filters = [
+  { id: '', title: '全部' }, { id: 'FREE', title: '有空床' },
+  { id: 'OCCUPIED', title: '有入住' }
+]
+
+const floors = computed(() => {
+  const byFloor = new Map<number, number>()
+  for (const bed of props.beds) {
+    byFloor.set(bed.floor, (byFloor.get(bed.floor) ?? 0) + Number(bed.state === 'FREE'))
+  }
+  return [...byFloor].sort(([a], [b]) => a - b)
+})
+
+const rooms = computed(() => {
+  const byRoom = new Map<string, Bed[]>()
+  for (const bed of props.beds) {
+    if (bed.floor !== props.floor) continue
+    if (!byRoom.has(bed.room)) byRoom.set(bed.room, [])
+    byRoom.get(bed.room)!.push(bed)
+  }
+  const search = query.value.trim().toLowerCase()
+  return [...byRoom].sort(([a], [b]) => a.localeCompare(b))
+    .filter(([, list]) => list.some(bed =>
+      (!status.value || bed.state === status.value) &&
+      [bed.label, bed.personName, bed.personId ? codeOf(bed.personId) : '']
+        .some(text => text?.toLowerCase().includes(search))))
+    .map(([room, list]) => ({
+      room,
+      list: list.sort((a, b) => a.label.localeCompare(b.label)),
+      free: list.filter(bed => bed.state === 'FREE').length
+    }))
+})
+
+function showFloor(floor: number) {
+  query.value = ''
+  status.value = ''
+  emit('update:floor', floor)
+}
+
+function label(bed: Bed) {
+  if (bed.state === 'OCCUPIED') return bed.personName || '已入住'
+  return '空床 · 入住'
+}
+</script>
+
+<template>
+  <section v-if="beds.length" class="card filters" aria-label="筛选房间">
+    <div class="floors" role="group" aria-label="选择楼层">
+      <button v-for="[num, count] in floors" :key="num" :aria-pressed="floor === num" @click="showFloor(num)">
+        {{ num }} 楼 <small>{{ count }} 空</small>
+      </button>
+    </div>
+    <div class="states" role="group" aria-label="床位状态">
+      <button v-for="f in filters" :key="f.id" :aria-pressed="status === f.id" @click="status = f.id">
+        {{ f.title }}
+      </button>
+    </div>
+    <label class="search">
+      <Search :size="18" />
+      <input v-model="query" type="search" aria-label="在本层查找房间号、长者姓名或编号" placeholder="本层房号、姓名或编号">
+    </label>
+  </section>
+  <TransitionGroup v-if="rooms.length" name="doors" tag="div" class="room-grid">
+    <section v-for="room in rooms" :key="room.room" class="room card" :class="{ available: room.free }">
+      <div class="split">
+        <h3 class="row"><DoorOpen :size="19" />{{ room.room }} 室</h3>
+        <span class="capacity" :class="{ free: room.free }">{{ room.free ? room.free + ' 床可用' : '已满' }}</span>
+      </div>
+      <button v-for="bed in room.list" :key="bed.id" :class="['bed', bed.state]"
+        :aria-label="bed.label + ' 床，' + label(bed)" @click="emit('choose', bed)">
+        <BedSingle :size="20" />
+        <span>{{ bed.label.split('-').pop() }} 床</span>
+        <strong>{{ label(bed) }}</strong>
+        <ChevronRight v-if="bed.state === 'OCCUPIED'" class="muted" :size="17" />
+        <Plus v-else :size="17" />
+      </button>
+    </section>
+  </TransitionGroup>
+  <div v-else-if="beds.length" class="card empty">
+    本层没有符合条件的房间
+    <button class="link" @click="showFloor(floor)">清除筛选</button>
+  </div>
+  <div v-else class="card empty">本院暂无床位，请联系院方管理员添加房间。</div>
+</template>
+
+<style scoped>
+.filters { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; padding: 12px 16px; }
+.floors, .states { display: flex; gap: 3px; flex-wrap: wrap; align-items: center; }
+.filters button { color: var(--sub); padding: 0 13px; min-height: 42px; font-weight: 600; border-radius: 11px; }
+.floors small { font-size: 13px; padding-left: 3px; }
+.filters button:is(:hover, [aria-pressed=true]) { color: var(--g); background: var(--soft); }
+.floors button[aria-pressed=true] { background: var(--g); color: white; }
+.search { position: relative; flex: 1 1 210px; }
+.search svg { position: absolute; top: 50%; left: 12px; transform: translateY(-50%); color: var(--sub); }
+.search input { padding-left: 38px; min-height: 42px; }
+.room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr)); gap: 15px; }
+.room { display: flex; flex-direction: column; gap: 9px; padding: 16px; }
+.room h3 { gap: 8px; }
+.room h3 svg { color: #538574; }
+.room span { font-size: 14px; }
+.bed { display: grid; grid-template-columns: auto auto minmax(0,1fr) auto; gap: 9px; align-items: center; padding: 8px 12px; text-align: left; border-radius: 12px; min-height: 47px; border: 1px solid transparent; color: #436256; background: #f2f6f4; }
+.bed strong { min-width: 0; overflow-wrap: anywhere; font-size: 15px; }
+.bed.FREE { background: #e9f6ef; color: #086849; border-color: #b8ddc9; }
+.capacity { display: inline-flex; align-items: center; gap: 6px; color: var(--sub); }
+.capacity::before { content: ''; width: 7px; height: 7px; background: #c4cec9; border-radius: 50%; }
+.capacity.free { color: var(--g); font-weight: 600; }
+.capacity.free::before { background: #3a9c73; }
+.room.available { border-color: #bddbcb; }
+.room { transition: border-color .2s, box-shadow .2s; }
+.room:hover { box-shadow: 0 6px 19px #173e340c; }
+.bed, .filters button { transition: border-color .15s, background .15s, transform .15s; }
+.bed:active, .filters button:active { transform: scale(.98); }
+.bed svg:last-child { transition: transform .18s; }
+.bed.OCCUPIED:hover svg:last-child { transform: translateX(2px); }
+.bed.FREE:hover svg:last-child { transform: scale(1.15); }
+@media(prefers-reduced-motion:no-preference) {
+  .doors-enter-active, .doors-move { transition: opacity .16s, transform .18s; }
+  .doors-enter-from { opacity: 0; transform: translateY(4px); }
+}
+.bed:enabled:hover { border-color: var(--g); }
+@media (min-width: 520px) and (max-width: 1000px) {
+  .room-grid { gap: 12px; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); }
+  .room { padding: 13px; border-radius: 16px; }
+  .bed { padding-inline: 9px; gap: 7px; }
+  .filters { padding-inline: 10px; gap: 9px; }
+  .filters button { padding-inline: 9px; font-size: 14px; }
+  .search { flex-basis: 184px; }
+}
+@media (max-width: 519px) {
+  .filters { gap: 7px; padding: 10px; }
+  .floors, .states { width: 100%; }
+  .filters button { flex: 1; padding-inline: 4px; font-size: 14px; white-space: nowrap; }
+  .floors { flex-wrap: nowrap; overflow-x: auto; }
+  .room-grid { gap: 12px; grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .filters { padding: 6px 9px; border-radius: 15px; }
+  .room-grid { gap: 10px; }
+  .room { padding: 9px 12px; gap: 6px; }
+  .room h3 { font-size: 16px; }
+  .bed { min-height: 42px; }
+}
+</style>
