@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 const root=fileURLToPath(new URL('../../',import.meta.url))
 const creds=Object.fromEntries(readFileSync(process.env.XH_TEST_USERS || root+'.local/users.properties','utf8').trim().split(/\r?\n/).map(row=>row.split('=')))
-const out=root+'.local/v02/screens/'
+const out=root+'.local/v03/screens/'
 mkdirSync(out,{recursive:true})
 const port=Number(process.env.APP_PORT || 18080)
 if (port!==18080 && port!==18081) throw new Error('仅可在本机专用测试端口执行此用例')
@@ -86,6 +86,8 @@ async function testRefresh(p){
   const beds=await at(p,'/beds')
   expect(beds.length).toBe(72)
   expect(beds.filter(b=>b.state==='OCCUPIED').length).toBe(62)
+  // Vue 在楼层切换动效结束前会短暂保留旧床位节点。等楼层稳定后再开始计时。
+  await expect(p.locator('.desk[aria-busy="false"] .room-grid .bed')).toHaveCount(24)
   const samples=await p.evaluate(async()=>{
     const root=document.querySelector('main .desk')
     const btn=document.querySelector('.reload')
@@ -95,7 +97,11 @@ async function testRefresh(p){
       await frames()
       const start=performance.now()
       await new Promise((resolve,reject)=>{
-        const timer=setTimeout(()=>{obs.disconnect();reject(new Error('重载超时'))},5000)
+        const timer=setTimeout(()=>{
+          obs.disconnect()
+          reject(new Error('重载超时，轮次='+i+' busy='+root.getAttribute('aria-busy')+
+            ' beds='+root.querySelectorAll('.room-grid .bed').length))
+        },5000)
         const obs=new MutationObserver(()=>{
           if(root.getAttribute('aria-busy')==='false' && document.querySelectorAll('.room-grid .bed').length===24){
             clearTimeout(timer)
@@ -103,7 +109,7 @@ async function testRefresh(p){
             resolve()
           }
         })
-        obs.observe(root,{attributes:true,attributeFilter:['aria-busy']})
+        obs.observe(root,{attributes:true,attributeFilter:['aria-busy'],childList:true,subtree:true})
         btn.click()
       })
       await frames()

@@ -38,7 +38,7 @@ function update() {
       <span class="dot">{{ p.name[0] }}</span>
       <div><strong>{{ p.name }}</strong><p class="secondary">{{ names[p.role] }}</p></div>
       <span class="secondary scope">{{ p.role === 'care' ? '负责 ' + (count[p.id] || 0) + ' 位长者' : '本院区' }}</span>
-      <span class="chip" :class="{amber: !p.active}">{{ p.active ? '已启用' : '已停用' }}</span>
+      <span class="chip" :class="{amber: !p.active || !p.activated}">{{ !p.active ? '已停用' : p.activated ? '已启用' : '待激活' }}</span>
       <button v-if="p.role === 'care' || p.role === 'desk'" class="link" :class="{ stop: p.active }"
         @click="current = p; error = ''">{{ p.active ? '停用' : '启用' }}</button>
     </div>

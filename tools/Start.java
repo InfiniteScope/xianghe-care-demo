@@ -5,7 +5,7 @@ import java.util.Arrays;
 class Start {
     public static void main(String[] args) throws Exception {
         Path jar = Path.of("xianghe.jar");
-        if (!Files.isRegularFile(jar)) jar = Path.of("backend","target","xianghe-0.2.0.jar");
+        if (!Files.isRegularFile(jar)) jar = Path.of("backend","target","xianghe-0.3.0.jar");
         if (!Files.isRegularFile(jar)) throw new IllegalStateException("请先构建应用或使用完整运行包");
         var java = Path.of(System.getProperty("java.home"), "bin", System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java");
         var command = new ProcessBuilder(java.toString(), "-Dfile.encoding=UTF-8", "-jar", jar.toString()).inheritIO();
@@ -19,6 +19,7 @@ class Start {
             Arrays.fill(value, ' ');
         }
         env.putIfAbsent("XH_DEMO_USERS",Path.of(".local","users.properties").toAbsolutePath().toString());
+        env.putIfAbsent("XH_DEMO_EXTRA",Path.of(".local","sample-users.properties").toAbsolutePath().toString());
         System.out.println("启动完成后访问 http://127.0.0.1:" + env.getOrDefault("APP_PORT","8080") + "/");
         System.out.println("本机模拟账号见 " + env.get("XH_DEMO_USERS"));
         var service = command.start();

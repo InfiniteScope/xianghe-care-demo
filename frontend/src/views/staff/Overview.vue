@@ -1,17 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Users, BedDouble, ClipboardCheck, ChevronRight, ArrowUpRight, MessageSquareText } from 'lucide-vue-next'
-import type { Care, Bed } from '../../types'
+import type { CareOverview, Bed } from '../../types'
 
-const props = defineProps<{ beds: Bed[]; records: Care[]; today: string; supervisor: boolean }>()
+const props = defineProps<{ beds: Bed[]; totals: CareOverview; today: string; supervisor: boolean }>()
 defineEmits<{ navigate: [page: string] }>()
 
 const week = computed(() => {
-  const counts = new Map<string, number>()
-  for (const r of props.records) {
-    const date = r.happenedAt.slice(0, 10)
-    counts.set(date, (counts.get(date) ?? 0) + 1)
-  }
+  const counts = new Map(props.totals.days.map(d => [d.date, d.count]))
   const last = Date.parse(props.today + 'T00:00:00Z')
   return Array.from({ length: 7 }, (_, i) => {
     const date = new Date(last - (6 - i) * 86400000).toISOString().slice(0, 10)
@@ -22,7 +18,7 @@ const max = computed(() => Math.max(1, ...week.value.map(d => d.count)))
 const total = computed(() => week.value.reduce((n, d) => n + d.count, 0))
 const occupied = computed(() => props.beds.filter(b => b.state === 'OCCUPIED').length)
 const percent = computed(() => props.beds.length ? 100 * occupied.value / props.beds.length : 0)
-const pending = computed(() => props.records.filter(r => r.canReview && r.pending).length)
+const pending = computed(() => props.totals.pending)
 const stats = computed(() => [
   { title: '在住长者', icon: Users, count: occupied.value, unit: '人', page: 'people' },
   { title: '可用床位', icon: BedDouble, count: props.beds.length - occupied.value, unit: '床', page: 'rooms' },
@@ -107,11 +103,16 @@ const floors = computed(() => {
 .stats,.charts{display:grid;grid-template-columns:1.14fr repeat(3,minmax(0,1fr));gap:14px}
 .stat{position:relative;display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding:21px 23px;background:var(--paper);border:1px solid var(--line);border-radius:var(--rad);text-align:left;color:var(--sub);font-size:15px;box-shadow:0 2px 4px #14392904}
 .metric,.follow,.legend,.legend span{display:flex;align-items:center;gap:8px}
-.metric svg{color:var(--g)}
+.metric svg{color:var(--accent,var(--g));width:29px;height:29px;padding:5px;background:var(--tile,var(--soft));border-radius:9px}
+.stat:nth-child(3){--accent:#396885;--tile:#e4f1fa}
+.stat:nth-child(4){--accent:#a35a21;--tile:#fbefd9}
+.stat:not(.rate){background:linear-gradient(124deg,#fff 56%,var(--tile,#ebf6ef) 165%)}
+.stat .metric{font-weight:550;color:#425d54}
+@container(max-width:395px){.metric svg{width:22px;height:22px;padding:3px}}
 .arrow{position:absolute;right:16px;top:23px;color:#93a59d}
 .stat strong{font-weight:650;color:var(--ink);font-size:clamp(29px,3.2vw,38px);letter-spacing:-1px;line-height:1.14}
 .stat small{font-size:14px;margin-left:6px}
-.rate{color:#d6e9df;border:0;background:linear-gradient(115deg,#154e42,#226b55)}
+.rate{color:#e4f3ea;border:0;background:radial-gradient(ellipse at 87% 120%,#31866e,transparent 70%),linear-gradient(120deg,#123e37,#176050)}
 .rate strong{color:white}
 .meter{position:absolute;right:7%;width:min(28%,76px);top:50%;transform:translateY(-50%)}
 .follow{border:1px solid #eddcc2;background:#fff6e5;color:#814813;border-radius:14px;padding:12px 16px;font-weight:550;text-align:left}
@@ -136,8 +137,8 @@ progress{height:12px;width:100%;accent-color:var(--g)}
 .columns:before{content:"";position:absolute;inset:0 0 25px;pointer-events:none;background:repeating-linear-gradient(to top,var(--line) 0 1px,transparent 1px 38px)}
 .columns>div{position:relative}
 .columns small{color:var(--sub);white-space:nowrap}
-.bar{width:56%;max-width:34px;background:#b4d6c6;margin:6px auto 4px;border-radius:6px 6px 0 0}
-.columns div:last-child>.bar,.columns>div:hover .bar{background:var(--g)}
+.bar{width:56%;max-width:34px;background:linear-gradient(#92c6af,#d5e8dc);margin:6px auto 4px;border-radius:6px 6px 0 0}
+.columns div:last-child>.bar,.columns>div:hover .bar{background:linear-gradient(#2c876d,#11553f)}
 .columns div:last-child{color:var(--g)}
 @media(prefers-reduced-motion:no-preference){
   .stat{transition:transform .23s,border-color .23s,box-shadow .23s}

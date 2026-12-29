@@ -3,7 +3,7 @@ import { readFileSync,mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 const root=fileURLToPath(new URL('../../',import.meta.url))
 const creds=Object.fromEntries(readFileSync(process.env.XH_TEST_USERS || root+'.local/users.properties','utf8').trim().split(/\r?\n/).map(row=>row.split('=')))
-const out=root+'.local/v02/screens/'
+const out=root+'.local/v03/screens/'
 mkdirSync(out,{recursive:true})
 const port=Number(process.env.APP_PORT || 18080)
 if (port!==18080 && port!==18081) throw new Error('只在本机专用测试端口执行')
@@ -77,6 +77,6 @@ try {
   throw e
 } finally {
   await write(admin,'/stays/17/assign',{nurseId:3})
-  await write(desk,'/stays/17/share',{enabled:true})
+  await write(desk,'/stays/17/access/13',{scope:'CARE',verified:true})
   await browser.close()
 }

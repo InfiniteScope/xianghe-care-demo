@@ -30,7 +30,7 @@ const filtered = computed(() => props.stays.filter(s => {
   if (status.value === 'out' && !s.dischargedAt) return false
   return matchesPerson(s, query.value)
 }))
-const caregivers = computed(() => props.staff.filter(p => p.role === 'care' && p.active))
+const caregivers = computed(() => props.staff.filter(p => p.role === 'care' && p.active && p.activated))
 const history = computed(() => props.records.filter(c => c.stayId === selected.value?.id))
 watch([query, status], () => { limit.value = 20 })
 const { saving, error, submit } = useSave(() => {
@@ -152,10 +152,15 @@ function assign() {
 .caption svg:nth-child(2){margin-left:auto}
 .summary strong{font-size:28px;line-height:1.2;letter-spacing:-.5px;font-weight:650}
 .summary span:not(.caption){font-variant-numeric:tabular-nums}
-.completed{color:#deeae4;background:linear-gradient(115deg,#155143,#216954)}
+.completed{color:#deeae4;background:radial-gradient(ellipse at 94% 115%,#377e66,transparent 68%),linear-gradient(115deg,#15493f,#165b4a)}
+.summary .caption{font-weight:550}
+.summary button:last-child .caption svg:first-child{color:#a45d20}
+.summary button:nth-child(2) .caption svg:first-child{color:#346884}
+.directory .person{transition:background-color .18s}
+@media(hover:hover){.directory .person:hover{background:#f5f9f6}}
 .completed strong,.completed .caption,.completed svg{color:white}
 .track{height:4px;background:#ffffff3d;border-radius:5px;overflow:hidden}
-.track i{display:block;height:100%;background:#c4e8d2;border-radius:5px}
+.track i{display:block;height:100%;background:#f0ce8e;border-radius:5px}
 .summary button:last-child:before{content:'';position:absolute;left:0;top:22%;height:56%;border-left:1px solid var(--line)}
 .summary button:hover{background:#f4f8f5}
 .summary .attention strong{color:#965623}

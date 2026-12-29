@@ -5,19 +5,27 @@ import { strict as assert } from 'node:assert'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../../',import.meta.url))
-const output = root+'.local/v02/screens/'
+const output = root+'.local/'+(process.env.XH_PERF_RUN==='yes'?'perf':'v03')+'/screens/'
 mkdirSync(output,{recursive:true})
 const credentials = Object.fromEntries(readFileSync(process.env.XH_TEST_USERS || root+'.local/users.properties','utf8').trim().split(/\r?\n/).map(v=>v.split('=')))
 const base = 'http://127.0.0.1:'+Number(process.env.APP_PORT||18080)
 const browser = await chromium.launch({channel:process.env.BROWSER || 'msedge',headless:true})
 const errors = []
 const screens = []
-const sizes = [[1366,820],[390,844],[844,390],[320,568],[768,1024],[1024,768]]
+const sizes = [[1366,820],[390,844],[844,390],[320,568],[768,1024],[1024,768],[568,320],[1280,720]]
 async function open(name) {
   const page = await browser.newPage({viewport:{width:1366,height:820}})
+  const apiPaths = new Set()
   page.setDefaultTimeout(5500)
   page.on('pageerror',e=>errors.push([name,e.message]))
   page.on('response',r=>{
+    const path=new URL(r.url()).pathname
+    if(path.startsWith('/api/')) {
+      apiPaths.add(path)
+      if(!r.headers()['cache-control']?.includes('no-store'))errors.push([name,path,'未禁止业务缓存'])
+    }
+    if(path.startsWith('/assets/') && !r.headers()['cache-control']?.includes('immutable'))
+      errors.push([name,path,'生产资源缓存不符'])
     if(r.status()>=400 && !r.url().endsWith('/me') && r.status()!==409) errors.push([name,r.url(),r.status()])
   })
   await page.route('**/*',route=>route.request().url().startsWith(base+'/') ? route.continue() : route.abort())
@@ -26,7 +34,21 @@ async function open(name) {
   await page.getByPlaceholder('请输入账号').fill(name)
   await page.getByPlaceholder('请输入密码').fill(credentials[name])
   await page.getByRole('button',{name:'登录'}).click()
+  await page.locator('form.entry,main.entry').waitFor({state:'detached'})
   await page.locator('main h1').first().waitFor()
+  if(name==='admin') {
+    await page.locator('.overview .columns').waitFor()
+    assert(apiPaths.has('/api/records/overview') && !apiPaths.has('/api/records'))
+    // Verify the rendered seven-day series against the original detail endpoint.
+    const {data:records}=await (await page.request.get(base+'/api/records')).json()
+    const {data:summary}=await (await page.request.get(base+'/api/records/overview')).json()
+    const counts=Array.from({length:7},(_,i)=>{
+      const day=new Date(Date.parse(summary.today+'T00:00:00Z')-(6-i)*86400000).toISOString().slice(0,10)
+      return records.filter(r=>r.happenedAt.slice(0,10)===day).length
+    })
+    assert.deepEqual((await page.locator('.overview .columns b').allTextContents()).map(Number),counts)
+    assert.equal(summary.pending,records.filter(r=>r.canReview&&r.pending).length)
+  }
   return page
 }
 async function capture(page,key){
@@ -38,7 +60,21 @@ async function capture(page,key){
     const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)
     if(overflow>0) errors.push([key,width,height,'横向超出',overflow])
     screens.push([key,width,height,overflow])
-    if (width>=1300 || width===390 || width===844) {
+    if (key==='login') {
+      await page.locator('.landscape img').evaluate(img=>img.decode())
+      const shape=await page.evaluate(()=>{
+        const center=el=>Math.abs(el.getBoundingClientRect().left+el.getBoundingClientRect().width/2-innerWidth/2)
+        return {
+          offsets:[...document.querySelectorAll('form,input,.enter')].map(center),
+          bottom:document.querySelector('.enter').getBoundingClientRect().bottom,
+          art:new URL(document.querySelector('.landscape img').currentSrc).pathname
+        }
+      })
+      assert.ok(shape.offsets.every(x=>x<1),'登录框偏离中心 '+width)
+      assert.ok(shape.bottom<=height,'登录按钮不在首屏 '+width+'×'+height)
+      assert.equal(shape.art.includes('lakeside-small'),width<=900)
+    }
+    if (width>=1300 || width===390 || width===844 || key==='login') {
       await page.screenshot({path:output+key+'-'+width+'.png',animations:'disabled'})
     }
   }

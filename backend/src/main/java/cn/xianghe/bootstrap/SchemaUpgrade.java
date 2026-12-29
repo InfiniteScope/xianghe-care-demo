@@ -36,6 +36,9 @@ public class SchemaUpgrade implements ApplicationRunner {
                 ADD UNIQUE KEY uq_person_document(site_id,document_no)
                 """);
         }
+        add("account","activated","BOOLEAN NOT NULL DEFAULT TRUE");
+        add("account","reset_pending","BOOLEAN NOT NULL DEFAULT FALSE");
+        add("account","last_login_at","DATETIME");
         add("account","supervisor","BOOLEAN");
         if ("YES".equals(nullable("account","supervisor"))) {
             // 只为原版内置演示账号初始化授权。后续启动绝不恢复已撤销的权限。

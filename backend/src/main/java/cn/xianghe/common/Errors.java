@@ -22,7 +22,9 @@ class Errors {
         var field = e.getBindingResult().getFieldError();
         String key = field == null ? "" : field.getField();
         String label = switch (key) {
-            case "name" -> "长者姓名";
+            case "name" -> "姓名";
+            case "verified" -> "身份及授权核验";
+            case "username" -> "登录账号";
             case "documentNo" -> "模拟证件号";
             case "contactName" -> "家属姓名";
             case "contactPhone", "phone" -> "家属电话";
@@ -47,7 +49,7 @@ class Errors {
 
     @ExceptionHandler(DataAccessException.class)
     ResponseEntity<Api<Void>> storage(DataAccessException e) {
-        LoggerFactory.getLogger(Errors.class).error("数据操作失败", e);
+        LoggerFactory.getLogger(Errors.class).error("数据操作失败，异常类型为 {}", e.getClass().getSimpleName());
         return error(500, "资料暂时无法保存或读取，请稍后重试");
     }
 }

@@ -15,7 +15,8 @@ public interface StayMapper {
         SELECT s.id,p.id AS person_id,p.name,s.admission_age AS age,p.gender,s.admission_level AS level,b.id AS bed_id,
             CONCAT(r.room_no,'-',b.position_no) AS bed,s.nurse_id,n.name AS nurse,
             s.admitted_at,s.discharged_at,a.name AS admitted_by,d.name AS discharged_by,
-            f.name AS family_name,s.shared,
+            NULL AS family_name,EXISTS(SELECT 1 FROM stay_authorization g
+                WHERE g.site_id=s.site_id AND g.stay_id=s.id AND g.revoked_at IS NULL) AS shared,
             (SELECT COUNT(*) FROM care_record c WHERE c.site_id=s.site_id AND c.stay_id=s.id
                AND c.happened_at>=CURRENT_DATE) AS today_count,s.moved_out_on,
             IF(#{desk},p.document_no,NULL) AS document_no,IF(#{desk},s.contact_name,NULL) AS contact_name,
@@ -26,7 +27,6 @@ public interface StayMapper {
         JOIN account n ON n.site_id=s.site_id AND n.id=s.nurse_id
         JOIN account a ON a.site_id=s.site_id AND a.id=s.admitted_by
         LEFT JOIN account d ON d.site_id=s.site_id AND d.id=s.discharged_by
-        LEFT JOIN account f ON f.site_id=s.site_id AND f.person_id=p.id AND f.role='family' AND f.active
         WHERE s.site_id=#{site}
         """;
 
@@ -40,7 +40,7 @@ public interface StayMapper {
     Stay active(long site, long person, boolean desk);
 
     @Select("""
-        SELECT s.id,s.person_id,s.nurse_id,s.admitted_at,s.discharged_at,s.shared,p.name,
+        SELECT s.id,s.person_id,s.nurse_id,s.admitted_at,s.discharged_at,EXISTS(SELECT 1 FROM stay_authorization g WHERE g.site_id=s.site_id AND g.stay_id=s.id AND g.revoked_at IS NULL) AS shared,p.name,
                CONCAT(r.room_no,'-',b.position_no) AS bed,s.moved_out_on,p.document_no,s.contact_name,s.contact_phone
         FROM stay s JOIN person p ON p.site_id=s.site_id AND p.id=s.person_id
         JOIN bed b ON b.site_id=s.site_id AND b.id=s.bed_id
@@ -63,9 +63,6 @@ public interface StayMapper {
 
     @Select("SELECT COUNT(*) FROM stay WHERE site_id=#{site} AND nurse_id=#{id} AND discharged_at IS NULL")
     int assigned(long site, long id);
-
-    @Select("SELECT COUNT(*) FROM account WHERE site_id=#{site} AND person_id=#{person} AND role='family' AND active")
-    int family(long site, long person);
 
     @Insert("""
         INSERT INTO person(site_id,name,age,gender,level,document_no)
@@ -107,9 +104,6 @@ public interface StayMapper {
         ORDER BY c.happened_at,c.id
         """)
     List<InquiryService.Answer> answers(long site,long id,LocalDate day);
-
-    @Update("UPDATE stay SET shared=#{enabled} WHERE site_id=#{site} AND id=#{id} AND discharged_at IS NULL")
-    void share(long site, long id, boolean enabled);
 
     @Update("UPDATE stay SET nurse_id=#{nurse} WHERE site_id=#{site} AND id=#{id} AND discharged_at IS NULL")
     void assign(long site, long id, long nurse);

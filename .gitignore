@@ -7,6 +7,9 @@
 *.local
 *.local.*
 users.properties
+sample-users.properties
+*-users.properties
+*.bcrypt
 application-local*.properties
 application-local*.yml
 application-local*.yaml
@@ -41,6 +44,7 @@ known_hosts
 *.sql.xz
 *.bak
 *.sql.gz
+*.sql.zst
 
 # 课程原件、组内索引、验收记录、试用环境和独立站点留在本机
 /README.md

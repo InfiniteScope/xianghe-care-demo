@@ -9,29 +9,29 @@ import Differences from './Differences.vue'
 import Discharge from './Discharge.vue'
 import Inquiry from './Inquiry.vue'
 import Phone from './Phone.vue'
+import AccountAccess from './AccountAccess.vue'
 
-const props = defineProps<{ stay: Stay; visits: Stay[] }>()
+const props = defineProps<{ stay: Stay; visits: Stay[]; startAccess?: boolean }>()
 const emit = defineEmits<{ close: []; readmit: [stay: Stay] }>()
 const selected = ref(props.stay)
 const history = computed(() => props.visits.filter(s => s.personId === props.stay.personId).sort(newestFirst))
 const canReturn = computed(() => history.value[0]?.id === selected.value.id && !!selected.value.dischargedAt)
-const titles = { view: '长者档案', discharge: '确认退住', inquiry: '护理代查', phone: '变更号码', share: '核实家属授权' }
+const titles = { view: '长者档案', discharge: '确认退住', inquiry: '护理代查', phone: '变更号码', access: '账号与授权' }
 type Step = keyof typeof titles
-const step = ref<Step>('view')
-const title = computed(() => step.value === 'share' && selected.value.shared ? '停止家属共享' : titles[step.value])
-const checked = ref(false)
+const step = ref<Step>(props.startAccess && !props.stay.dischargedAt ? 'access' : 'view')
 const answering = ref(false)
+const delivering = ref(false)
 const busy = ref(false)
 const error = ref('')
 const top = ref<HTMLElement>()
 const alert = ref<HTMLElement>()
 
 async function show(next: Step, visit = selected.value) {
-  if (busy.value) return
+  if (busy.value || (next === 'access' && visit.dischargedAt)) return
   selected.value = visit
   step.value = next
-  checked.value = false
   answering.value = false
+  delivering.value = false
   error.value = ''
   await nextTick()
   top.value?.closest('dialog')?.scrollTo(0, 0)
@@ -40,21 +40,18 @@ async function show(next: Step, visit = selected.value) {
 
 async function submit(body: object) {
   const action = step.value
-  if (busy.value || action === 'view' || action === 'inquiry') return
+  if (busy.value || (action !== 'discharge' && action !== 'phone')) return
   const current = selected.value
-  if (action === 'share' && (!current.familyName || !checked.value)) return
   if (current.dischargedAt && action !== 'phone') return
   busy.value = true
   error.value = ''
   try {
     await api('/stays/' + current.id + '/' + action, body)
     if (action === 'discharge') toast(current.name + ' 已退住，' + current.bed + ' 床已释放')
-    else if (action === 'phone') toast('已更新本单留存号码，请用新号码回拨核验')
-    else toast(current.shared ? '已停止家属共享' : '已为 ' + current.familyName + ' 开启本次入住共享')
+    else toast('已更新本单留存号码，请用新号码回拨核验')
     emit('close')
   } catch (e) {
     error.value = (e as Error).message
-    checked.value = false
     await nextTick()
     alert.value?.focus()
   } finally {
@@ -64,9 +61,9 @@ async function submit(body: object) {
 </script>
 
 <template>
-  <Modal :title="title" @close="!busy && emit('close')">
+  <Modal :title="delivering ? '交付激活码' : titles[step]" @close="!busy && emit('close')">
     <div class="stack details">
-      <div v-if="!answering" ref="top" tabindex="-1" class="identity">
+      <div v-if="!answering && !delivering" ref="top" tabindex="-1" class="identity">
         <div class="split">
           <h2>{{ selected.name }}</h2>
           <span :class="['tag', { ended: !!selected.dischargedAt }]">{{ selected.dischargedAt ? '已退住' : '在住' }}</span>
@@ -93,18 +90,18 @@ async function submit(body: object) {
           <div class="row">
             <ContactRound :size="20"/>
             <div>
-              <strong>登记家属 · {{ selected.contactName }}</strong>
+              <strong>回拨联系人 · {{ selected.contactName }}</strong>
               <p>{{ selected.contactPhone }}</p>
             </div>
             <button class="link" @click="show('phone')"><PhoneCall :size="16"/>变更号码</button>
           </div>
-          <div v-if="selected.familyName && !selected.dischargedAt" class="row">
+          <div v-if="!selected.dischargedAt" class="row">
             <HeartHandshake :size="20"/>
             <div>
-              <strong>自助账号 · {{ selected.familyName }}</strong>
-              <p>{{ selected.shared ? '已共享本次入住信息' : '暂未共享' }}</p>
+              <strong>自助查阅</strong>
+              <p>开通账号、关联家属及设置查阅范围</p>
             </div>
-            <button class="link" @click="show('share')">{{ selected.shared ? '停止共享' : '核实授权' }}</button>
+            <button class="link" @click="show('access')">账号与授权</button>
           </div>
         </div>
         <div class="row buttons">
@@ -129,23 +126,8 @@ async function submit(body: object) {
       <Discharge v-else-if="step === 'discharge'" :stay="selected" :busy="busy" @submit="submit" @cancel="show('view')" />
       <Inquiry v-else-if="step === 'inquiry'" :stay="selected" @back="show('view')" @answering="answering = $event" />
       <Phone v-else-if="step === 'phone'" :stay="selected" :busy="busy" @submit="submit" @cancel="show('view')" />
-      <form v-else class="stack" @submit.prevent="submit({ enabled: !selected.shared })">
-        <p class="notice">
-          {{ selected.shared
-            ? '停止共享后，' + selected.familyName + ' 将无法继续查看本次入住的资料。'
-            : '仅向 ' + selected.familyName + ' 共享本次入住的基本资料与照护摘要。请当面核实长者意愿和家属身份。' }}
-        </p>
-        <label class="row verify">
-          <input v-model="checked" type="checkbox" required :disabled="busy">
-          {{ selected.shared ? '已核实长者要求停止共享' : '已核实家属身份及长者本次授权' }}
-        </label>
-        <div class="row buttons">
-          <button type="button" class="btn outline" :disabled="busy" @click="show('view')">取消</button>
-          <button type="submit" class="btn" :class="{ danger: selected.shared }" :disabled="!checked || busy">
-            {{ selected.shared ? '确认停止' : '确认授权' }}
-          </button>
-        </div>
-      </form>
+      <AccountAccess v-else-if="step === 'access' && !selected.dischargedAt" :stay="selected"
+        @busy="busy = $event" @delivering="delivering = $event" @back="show('view')" />
     </div>
   </Modal>
 </template>
@@ -169,8 +151,6 @@ async function submit(body: object) {
 .contacts .row + .row { border-top: 1px solid var(--line); }
 .contacts .link { margin-left: auto; flex-shrink: 0; font-size: 14px; min-height: 42px; }
 .contacts svg, .history svg { color: var(--g); }
-.notice { background: var(--bg); padding: 14px; border-radius: 12px; }
-.verify { cursor: pointer; font-weight: 600; min-height: 44px; }
 .buttons { justify-content: end; }
 .buttons .btn { flex: 1; }
 .buttons .out { border-color: #ebc7bc; color: #963f2c; }

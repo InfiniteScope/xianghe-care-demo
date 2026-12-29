@@ -10,7 +10,6 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api")
 public class StayController {
-    record Permission(@NotNull Boolean enabled) {}
     record Assignment(@Positive long nurseId) {}
     private final BedService beds;
     private final StayService stays;
@@ -58,9 +57,8 @@ public class StayController {
     }
 
     @PostMapping("/stays/{id}/share")
-    Api<Void> share(@RequestAttribute Actor actor, @PathVariable long id, @Valid @RequestBody Permission input) {
-        stays.share(actor, id, input.enabled());
-        return Api.done();
+    Api<Void> obsolete() {
+        throw cn.xianghe.common.BizException.invalid("请刷新前台页面，按本次入住逐人核验授权");
     }
 
     @PostMapping("/stays/{id}/assign")

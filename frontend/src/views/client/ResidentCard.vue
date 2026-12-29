@@ -4,7 +4,7 @@ import type { Profile as Stay } from '../../types'
 import { stayDays } from './dates'
 import GardenSprig from './GardenSprig.vue'
 
-defineProps<{ stay: Stay; today: string; compact?: boolean }>()
+defineProps<{ stay: Stay; today: string; compact?: boolean; profileOnly?: boolean }>()
 const emit = defineEmits<{ navigate: [page: 'calendar' | 'profile'] }>()
 </script>
 
@@ -16,8 +16,7 @@ const emit = defineEmits<{ navigate: [page: 'calendar' | 'profile'] }>()
     </div>
     <div class="person">
       <GardenSprig class="sprig"/>
-      <span v-if="stay.gender === '女'" class="face" aria-hidden="true"></span>
-      <span v-else class="face initial" aria-hidden="true">{{ stay.name.slice(0,1) }}</span>
+      <span class="face initial" :class="'tone'+(stay.personId%4)" aria-hidden="true">{{ stay.name.slice(0,1) }}</span>
       <div class="name">
         <h3>{{ stay.name }}</h3>
         <p>{{ stay.age }} 岁<span>·</span>入住第 {{ stayDays(stay.admittedAt,today) }} 天</p>
@@ -31,7 +30,7 @@ const emit = defineEmits<{ navigate: [page: 'calendar' | 'profile'] }>()
       <dt><BedDouble/>房间床位</dt><dd>{{ stay.bed.replace('-', ' 室 · ') }} 床</dd>
       <dt><UserRound/>责任护理员</dt><dd>{{ stay.nurse }}</dd>
     </dl>
-    <button v-if="!compact" class="btn outline" @click="emit('navigate', 'calendar')">
+    <button v-if="!compact && !profileOnly" class="btn outline" @click="emit('navigate', 'calendar')">
       <BookHeart :size="21"/>查看照护记录
     </button>
   </section>
@@ -58,10 +57,10 @@ p span { padding:0 .43em }
 .compact p { font-size:.94em }
 .face {
   flex:none; width:82px; height:82px; border-radius:50%; box-shadow:0 0 0 3px #ffffffeb,0 3px 10px #6c805e25;
-  background:#f8f2e1 url('/garden.webp') 67.5% 26% / 810% auto;
 }
 .compact .face { width:57px; height:57px }
-.initial { display:grid; place-items:center; color:var(--g); background:var(--soft); font-size:1.25em }
+.initial { display:grid; place-items:center; color:var(--g); background:var(--soft); font-size:1.5em;font-family:var(--serif);font-weight:700 }
+.tone1{background:#f9e8d0;color:#83491b}.tone2{background:#dde9f4;color:#365a80}.tone3{background:#f8e1df;color:#953832}
 dl { display:grid; gap:19px 8px; grid-template-columns:auto 1fr; margin:24px 0 0 }
 .compact dl { gap:12px 8px; margin:17px 0 0; font-size:.96em }
 dt { display:flex; align-items:center; gap:9px; color:#51675a }

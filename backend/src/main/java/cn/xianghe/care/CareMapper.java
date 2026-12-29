@@ -2,6 +2,7 @@ package cn.xianghe.care;
 
 import java.util.List;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 import org.apache.ibatis.annotations.*;
 
 @Mapper
@@ -31,6 +32,25 @@ public interface CareMapper {
         ORDER BY c.happened_at DESC,c.id DESC
         """)
     List<Record> list(long site, Long nurse, Long stay, boolean admin);
+
+    record Day(LocalDate date, long count) {}
+
+    @Select("""
+        SELECT DATE(happened_at) AS day_key, COUNT(*) AS occurrences
+        FROM care_record
+        WHERE site_id=#{site} AND happened_at>=#{start} AND happened_at<#{end}
+        GROUP BY DATE(happened_at) ORDER BY day_key
+        """)
+    List<Day> dailyCounts(long site, LocalDateTime start, LocalDateTime end);
+
+    // 待复核可早于图表区间，退住后的异议也需计入。与 list 的 can_review 保持同一口径。
+    @Select("""
+        SELECT COUNT(*) FROM care_record c
+        JOIN stay s ON s.id=c.stay_id AND s.site_id=c.site_id
+        JOIN account a ON a.site_id=c.site_id AND a.id=c.author_id
+        WHERE c.site_id=#{site} AND c.pending AND (c.author_id<>s.nurse_id OR NOT a.active)
+        """)
+    long pendingReview(long site);
 
     @Select("""
         SELECT c.id,c.stay_id,c.author_id,c.revision,c.pending,a.active,c.happened_at

@@ -22,12 +22,14 @@ public class StayService {
                             @NotBlank @Size(max=40) String contactName,
                             @NotBlank @Pattern(regexp=PHONE) String contactPhone, @NotNull LocalDate admittedOn) {}
     private final StayMapper stays;
+    private final AccessMapper access;
     private final BedService beds;
     private final BedMapper ids;
     private final AccountMapper accounts;
     private final ActivityMapper log;
 
-    public StayService(StayMapper stays, BedService beds, BedMapper ids, AccountMapper accounts, ActivityMapper log) {
+    public StayService(StayMapper stays, BedService beds, BedMapper ids, AccountMapper accounts, ActivityMapper log, AccessMapper access) {
+        this.access = access;
         this.stays = stays;
         this.beds = beds;
         this.ids = ids;
@@ -42,7 +44,7 @@ public class StayService {
 
     private void requireNurse(long site, long nurse) {
         var target = accounts.lock(site, nurse);
-        if (target == null || !target.role.equals("care") || !target.active) throw invalid("请选择本院在岗护理员");
+        if (target == null || !target.role.equals("care") || !target.active || !target.activated) throw invalid("请选择本院在岗护理员");
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -101,6 +103,7 @@ public class StayService {
         input.verify(stay.admittedAt().toLocalDate(), stays.now().toLocalDate());
         for (var row : input.differences()) stays.difference(site,id,row);
         if (stays.discharge(site,id,actor.id(),input.movedOutOn()) != 1) throw conflict("请重新核对入住状态");
+        access.close(site,id,null,actor.id(),"退住");
         log.log(actor, "办理退住", "入住 " + id + " · " + input.movedOutOn() + " 搬离，已交接、对账，移交 "
                 + input.differences().size() + " 笔差异，腾出 " + stay.bed() + " 床并结束共享");
     }
@@ -112,15 +115,6 @@ public class StayService {
         if (stay == null) throw missing();
         if (stay.dischargedAt() == null) throw conflict("本次入住尚未办结");
         return stays.differences(actor.siteId(),id);
-    }
-
-    @Transactional
-    public void share(Actor actor, long id, boolean enabled) {
-        actor.require("desk");
-        var stay = lockActive(actor.siteId(), id);
-        if (enabled && stays.family(actor.siteId(), stay.personId()) == 0) throw invalid("尚无已核实的家属账号");
-        stays.share(actor.siteId(), id, enabled);
-        log.log(actor, enabled ? "核验共享" : "关闭共享", stay.name() + " · 入住 " + id);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

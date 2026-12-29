@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { BedSingle, RefreshCw, UserRoundPlus, Users } from 'lucide-vue-next'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { BedSingle, CheckCircle2, RefreshCw, UserRoundPlus, Users } from 'lucide-vue-next'
 import { api, toast } from '../api'
 import type { Bed, Me, Staff, Stay } from '../types'
 import Rooms from './desk/Rooms.vue'
@@ -11,11 +11,16 @@ import { latestVisits } from './desk/people'
 
 const props = defineProps<{ me: Me; page: string }>()
 const heading = computed(() => props.page === 'home' ? '房间床位' : props.page === 'people' ? '长者档案' : '入退住记录')
-const beds = ref<Bed[]>([])
-const visits = ref<Stay[]>([])
-const nurses = ref<Staff[]>([])
+const beds = shallowRef<Bed[]>([])
+const visits = shallowRef<Stay[]>([])
+const nurses = shallowRef<Staff[]>([])
 const people = computed(() => latestVisits(visits.value))
 const selected = ref<Stay>()
+const startAccess = ref(false)
+const admissionId = ref<number>()
+const admissionNotice = ref<HTMLElement>()
+// Look up the admission by its server ID, never by a bed that may already have a different occupant.
+const recent = computed(() => visits.value.find(s => s.id === admissionId.value && !s.dischargedAt))
 const form = ref<{ bedId?: number; person?: Stay }>()
 const floor = ref(1)
 const lastAdmission = ref(0)
@@ -67,16 +72,29 @@ function returnVisit(person: Stay) {
   form.value = { person }
 }
 
-function close(bedId?: number) {
+function openAccess(visit: Stay) {
+  if (visit.dischargedAt) return
+  startAccess.value = true
+  selected.value = visit
+  admissionId.value = undefined
+}
+
+async function close(bedId?: number, createdId?: number) {
   form.value = undefined
   selected.value = undefined
+  startAccess.value = false
+  admissionId.value = createdId
   const bed = beds.value.find(b => b.id === bedId)
   if (bed) {
     floor.value = bed.floor
     // Clear old filters so a new stay is visible even under "有空床" or "已退住".
     lastAdmission.value++
   }
-  void load()
+  await load()
+  if (createdId) {
+    await nextTick()
+    admissionNotice.value?.scrollIntoView({ block: 'nearest' })
+  }
 }
 
 let timer: number
@@ -119,6 +137,19 @@ onBeforeUnmount(() => {
       {{ error }}{{ loaded ? '，当前显示上次数据' : '' }}
       <button class="link" :disabled="loading" @click="load">重试</button>
     </div>
+    <section v-if="recent && !selected && !form" class="admission" ref="admissionNotice" aria-label="入住后可选办理">
+      <div class="row">
+        <CheckCircle2 :size="21" aria-hidden="true"/>
+        <div>
+          <strong role="status">{{ recent.name }} 已入住 {{ recent.bed }} 床</strong>
+          <p>可按本人意愿开通自助账号，也可稍后从长者档案办理。</p>
+        </div>
+      </div>
+      <div class="row">
+        <button class="link" @click="admissionId = undefined">稍后办理</button>
+        <button class="btn" @click="openAccess(recent)">账号与授权</button>
+      </div>
+    </section>
     <div v-if="!loaded && loading" role="status" class="card empty">正在读取院内数据…</div>
     <template v-if="loaded">
       <Rooms v-if="page === 'home'" :key="'rooms-' + lastAdmission" v-model:floor="floor" :beds="beds" @choose="choose" />
@@ -126,7 +157,7 @@ onBeforeUnmount(() => {
     </template>
     <Register v-if="form" :beds="beds" :nurses="nurses" :people="people" :initial="form" :loading="loading" :load-error="error"
       @close="close" @refresh="load" />
-    <Details v-if="selected" :stay="selected" :visits="visits" @close="close" @readmit="returnVisit" />
+    <Details v-if="selected" :stay="selected" :visits="visits" :start-access="startAccess" @close="close" @readmit="returnVisit" />
   </div>
 </template>
 
@@ -137,6 +168,10 @@ onBeforeUnmount(() => {
 .summary, .intro { font-size: 14px; }
 .summary, .summary span { display: inline-flex; align-items: center; gap: 5px; }
 .summary { gap: 14px; }
+@media(min-width:761px) {
+  .summary { background:#e7efe7; padding:5px 13px; border-radius:10px; gap:12px; }
+  .vacancy { border-color:#c5d6cd }
+}
 .summary b { font-size: 17px; color: var(--ink); }
 .vacancy, .vacancy b { color: var(--g); }
 .vacancy { border-left: 1px solid var(--line); padding-left: 14px; }
@@ -145,7 +180,15 @@ onBeforeUnmount(() => {
 .reload { transition: color .16s, background .16s, border-color .16s; }
 .reload:hover { color: var(--g); background: var(--soft); }
 .actions .btn { white-space: nowrap; }
+.admission { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px;
+  color: var(--strong); background: var(--soft); border: 1px solid #bfdcca; border-radius: 16px;
+  padding: 12px 16px; scroll-margin-block-start: 112px; overflow-wrap: anywhere; }
+.admission p { font-size: 14px; color: var(--sub); margin-top: 2px; }
+.admission .row:last-child { margin-left: auto; gap: 14px; flex-wrap: wrap; }
+.admission button { padding: 6px 12px; min-height: 42px; font-size: 15px; }
+.admission .link { padding-inline: 0; }
 @media (prefers-reduced-motion: no-preference) {
+  .admission { animation: appear .2s var(--ease); }
   .spinning { animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
 }

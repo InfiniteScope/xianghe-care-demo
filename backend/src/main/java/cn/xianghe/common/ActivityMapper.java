@@ -9,7 +9,10 @@ import java.time.LocalDateTime;
 public interface ActivityMapper {
     record Activity(long id, String actor, String action, String detail, LocalDateTime createdAt) {}
 
-    @Insert("INSERT INTO audit(site_id,actor_id,action,detail) VALUES(#{actor.siteId},#{actor.id},#{action},#{detail})")
+    @Insert("""
+        INSERT INTO audit(site_id,actor_id,action,detail)
+        VALUES(#{actor.siteId},#{actor.id},#{action},IF(#{actor.testMode},CONCAT('[tester] ',#{detail}),#{detail}))
+        """)
     void log(Actor actor, String action, String detail);
 
     @Select("""

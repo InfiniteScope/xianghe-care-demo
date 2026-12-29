@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { Plus, RefreshCw, ShieldCheck } from 'lucide-vue-next'
 import { api, toast } from '../api'
-import type { Me, Bed, Care, Stay, Staff, Audit } from '../types'
+import type { Me, Bed, Care, Stay, Staff, Audit, CareOverview } from '../types'
 import { chinaTime, messageOf } from './staff/common'
 import Overview from './staff/Overview.vue'
 import People from './staff/People.vue'
@@ -28,7 +28,8 @@ const loading = ref(false)
 const ready = ref(false)
 const error = ref('')
 const updated = ref('')
-const today = computed(() => updated.value.slice(0, 10))
+const totals = shallowRef<CareOverview>()
+const today = computed(() => totals.value?.today ?? updated.value.slice(0, 10))
 const beds = shallowRef<Bed[]>([])
 const stays = shallowRef<Stay[]>([])
 const staff = shallowRef<Staff[]>([])
@@ -45,12 +46,13 @@ async function refresh() {
   loading.value = true
   error.value = ''
   try {
-    const [units, patients, team, notes, logs] = await Promise.all([
+    const [units, patients, team, notes, logs, summary] = await Promise.all([
       overview || props.page === 'rooms' ? api<Bed[]>('/beds') : [],
       directory || props.page === 'staff' || journal ? api<Stay[]>('/stays') : [],
       !nurse && (directory || props.page === 'staff') ? api<Staff[]>('/staff') : [],
-      directory || journal || overview ? api<Care[]>('/records') : [],
+      directory || journal ? api<Care[]>('/records') : [],
       overview || props.page === 'events' ? api<Audit[]>('/audit') : [],
+      overview ? api<CareOverview>('/records/overview') : undefined,
     ])
     if (requestId !== id) return
     beds.value = units
@@ -59,6 +61,7 @@ async function refresh() {
     // 服务端已按护理实际发生时间、日志流水号分别倒序。
     records.value = notes
     events.value = logs
+    totals.value = summary
     updated.value = chinaTime()
     ready.value = true
   } catch (e) {
@@ -119,7 +122,7 @@ onMounted(refresh)
     </section>
     <p v-else-if="!ready" class="empty" role="status">正在读取院内数据…</p>
     <template v-else>
-      <Overview v-if="overview" :beds :records :today :supervisor @navigate="emit('navigate', $event)"/>
+      <Overview v-if="overview && totals" :beds :totals :today :supervisor @navigate="emit('navigate', $event)"/>
       <People v-if="directory" :nurse :stays :staff :records @add="dialog = { person: $event }" @navigate="emit('navigate', $event)"
         @read="dialog = { record: $event }" @refresh="refresh"/>
       <Records v-if="journal" :records :today :stays :supervisor :admin="me.role === 'admin'" :pending-only="page === 'requests'" @read="dialog = { record: $event }"/>

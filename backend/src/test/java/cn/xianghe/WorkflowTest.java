@@ -47,8 +47,9 @@ class WorkflowTest {
                 VALUES(?,?,?,?,?,?,?,?)
                 """,site+i,login.equals("north")?site+1:site,login+site,secret,login,
                     login.equals("north")?"desk":login.replace("2",""),
-                    login.equals("elder")||login.equals("family")?person:null,login.equals("admin"));
+                    login.equals("elder")?person:null,login.equals("admin"));
         }
+        sql.update("INSERT INTO family_relationship(site_id,person_id,account_id,kinship) VALUES(?,?,?,'家属')",site,person,site+6);
         for(int offset=0;offset<=1;offset++) {
             sql.update("INSERT INTO room(id,site_id,floor,room_no) VALUES(?,?,2,'202')",room+offset,site+offset);
             sql.update("INSERT INTO bed(id,site_id,room_id,position_no) VALUES(?,?,?,1)",bed+10*offset,site+offset,room+offset);
@@ -58,7 +59,7 @@ class WorkflowTest {
 
     @AfterEach void removeOwnFixtures() {
         if (!ownsSites) return;
-        for (String table : List.of("audit","care_change","care_record","stay_difference","stay","bed","room","account","person")) {
+        for (String table : List.of("account_invitation","staff_assignment","family_relationship","stay_authorization","audit","care_change","care_record","stay_difference","stay","bed","room","account","person")) {
             sql.update("DELETE FROM "+table+" WHERE site_id IN (?,?)",site,site+1);
         }
         sql.update("DELETE FROM site WHERE id IN (?,?)",site,site+1);
@@ -81,6 +82,20 @@ class WorkflowTest {
         var res=mvc.perform(request).andReturn().getResponse();
         assertEquals(status,res.getStatus(),path+" "+res.getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
         return json.readTree(res.getContentAsByteArray()).path("data");
+    }
+
+    @Test void ordinarySessionsCannotBecomeTesters() throws Exception {
+        var target = Map.of("username", "admin");
+        call(null,"/tester/accounts",null,401);
+        call(null,"/tester/switch",target,401);
+        call("admin","/tester/accounts",null,403);
+        call("desk","/tester/switch",target,403);
+        call("admin","/tester/switch",target,403);
+        call("desk","/tester/switch",Map.of("username"," "),400);
+        call("desk","/tester/switch",Map.of("username","X".repeat(41)),400);
+        call("desk","/tester/switch",Map.of("username","admin","testMode",true),400);
+        assertFalse(call("desk","/me",null,200).get("testMode").asBoolean());
+        assertEquals("desk",call("desk","/me",null,200).get("role").asText());
     }
 
     private LocalDate today() { return LocalDate.now(ZoneId.of("Asia/Shanghai")); }
@@ -212,13 +227,45 @@ class WorkflowTest {
         assertTrue(call("desk","/stays/"+second+"/inquiry",search,200).isEmpty());
     }
 
+    @Test void overviewHasDailyCountsOnlyAndKeepsOldPendingAcrossHandover() throws Exception {
+        String endpoint="/records/overview";
+        call(null,endpoint,null,401);
+        for (String user : List.of("desk","care","family","elder")) call(user,endpoint,null,403);
+        assertTrue(call("admin",endpoint,null,200).path("days").isEmpty());
+        long stay=checkIn();
+        var day=today();
+        for (var at : List.of(day.minusDays(7).atTime(23,59,59), day.minusDays(6).atStartOfDay(),
+                day.atStartOfDay(),day.atStartOfDay(),day.plusDays(1).atStartOfDay())) {
+            sql.update("""
+                INSERT INTO care_record(site_id,stay_id,author_id,kind,summary,happened_at,pending)
+                VALUES(?,?,?,'散步','仅本院查看',?,?)
+                """,site,stay,nurse,at,at.toLocalDate().isBefore(day.minusDays(6)));
+        }
+        var summary=call("admin",endpoint,null,200);
+        assertEquals(day.toString(),summary.path("today").asText());
+        var days=summary.path("days");
+        assertEquals(2,days.size());
+        assertEquals(day.minusDays(6).toString(),days.get(0).path("date").asText());
+        assertEquals(1,days.get(0).path("count").asInt());
+        assertEquals(2,days.get(1).path("count").asInt());
+        assertFalse(summary.toString().contains("仅本院查看"));
+        assertEquals(0,summary.get("pending").asLong());
+        call("admin","/stays/"+stay+"/assign",Map.of("nurseId",site+7),200);
+        assertEquals(1,call("admin",endpoint,null,200).get("pending").asLong());
+        assertEquals(0,call("admin2",endpoint,null,200).get("pending").asLong());
+        sql.update("UPDATE account SET role='admin', supervisor=1 WHERE site_id=?",site+1);
+        var otherSite=call("north",endpoint,null,200);
+        assertTrue(otherSite.path("days").isEmpty());
+        assertEquals(0,otherSite.get("pending").asLong());
+    }
+
     @Test void careCorrectionAuthorizationRevocationAndReassignment() throws Exception {
         long stay=checkIn();
         call("care2","/records",entry(stay),403);
         long id=call("care","/records",entry(stay),200).asLong();
         call("family","/records",null,403);
         assertTrue(call("family","/home",null,200).get("stay").isNull());
-        call("desk","/stays/"+stay+"/share",Map.of("enabled",true),200);
+        call("desk","/stays/"+stay+"/access/"+(site+6),Map.of("scope","CARE","verified",true),200);
         var shared=call("family","/home",null,200);
         assertEquals(1,shared.get("records").size());
         assertFalse(shared.toString().contains("internalNote"));
@@ -234,7 +281,7 @@ class WorkflowTest {
         var versions=call("admin","/records/"+id+"/history",null,200);
         assertEquals("庭院小坐",versions.get(0).get("summary").asText());
         assertEquals("庭院散步",call("family","/home",null,200).path("records").get(0).path("summary").asText());
-        call("elder","/home/revoke",Map.of(),200);
+        call("elder","/home/revoke",Map.of("stayId",stay),200);
         assertEquals(0,call("family","/home",null,200).get("records").size());
         call("admin","/staff/"+nurse+"/status",Map.of("active",false),409);
         call("admin","/stays/"+stay+"/assign",Map.of("nurseId",site+7),200);
@@ -282,7 +329,7 @@ class WorkflowTest {
 
     @Test void checkoutAndReadmissionDoNotCarryOverFamilyConsent() throws Exception {
         long first=checkIn();
-        call("desk","/stays/"+first+"/share",Map.of("enabled",true),200);
+        call("desk","/stays/"+first+"/access/"+(site+6),Map.of("scope","CARE","verified",true),200);
         call("care","/records",entry(first),200);
         call("desk","/stays/"+first+"/discharge",Map.of("settled",false),400);
         assertEquals(1,call("family","/home",null,200).get("records").size());
@@ -291,7 +338,10 @@ class WorkflowTest {
         var second=checkIn();
         assertNotEquals(first,second);
         assertTrue(call("family","/home",null,200).get("stay").isNull());
-        call("desk","/stays/"+second+"/share",Map.of("enabled",true),200);
+        call("desk","/stays/"+second+"/access/"+(site+6),Map.of("scope","CARE","verified",true),200);
+        call("elder","/home/revoke",Map.of("stayId",first),409);
+        assertEquals(1,call("family","/home/permissions",null,200).size());
+        call("desk","/home/permissions",null,403);
         assertTrue(call("family","/home",null,200).get("records").isEmpty());
         var all=call("admin","/stays",null,200);
         assertEquals(2,all.size());
@@ -309,7 +359,7 @@ class WorkflowTest {
         call("care","/records",fields,400);
         call("desk","/records",entry(stay),403);
         call("care","/beds",null,403);
-        call("family","/home/revoke",Map.of(),403);
+        call("family","/home/revoke",Map.of("stayId",stay),403);
         assertEquals(0,call("admin","/records",null,200).size());
         var session=login("desk");
         var response=mvc.perform(post("/api/logout").session(session)).andReturn().getResponse();
@@ -492,11 +542,13 @@ class WorkflowTest {
 
     @Test void inactiveAuthorAfterDischargeStillAllowsSupervisorReview() throws Exception {
         long stay=checkIn();
-        long id=call("care","/records",entry(stay),200).asLong();
+        var original=entry(stay);
+        long id=call("care","/records",original,200).asLong();
         call("desk","/stays/"+stay+"/discharge",checkout(),200);
         call("admin","/staff/"+nurse+"/status",Map.of("active",false),200);
         call("admin","/records/"+id+"/report",Map.of("reason","长者对服务时间有疑问"),200);
-        var edit=new HashMap<>(entry(stay));
+        // 复核保持原服务时间，避免在退住后跨秒生成新的护理时间。
+        var edit=new HashMap<>(original);
         edit.remove("stayId");
         edit.put("reason","核实后维持原时间");
         edit.put("revision",0);
@@ -505,5 +557,166 @@ class WorkflowTest {
         call("admin","/records/"+id+"/correct",otherDay,400);
         call("admin","/records/"+id+"/correct",edit,200);
         assertEquals(1,call("admin","/records/"+id+"/history",null,200).size());
+    }
+
+    private String access(long stay,long account) { return "/stays/"+stay+"/access/"+account; }
+    private Map<String,Object> grant(String scope) { return Map.of("scope",scope,"verified",true); }
+    private long userId(String prefix) {
+        return sql.queryForObject("SELECT id FROM account WHERE site_id=? AND username=?",Long.class,site,prefix+site);
+    }
+
+    private JsonNode activate(String user,String code,int status) throws Exception {
+        return call(null,"/activate",Map.of("username",user+site,"code",code,"password",password),status);
+    }
+
+    @Test void onboardingResetAndEmployeeControls() throws Exception {
+        var employee=Map.of("username","newworker"+site,"name","模拟丙","role","desk","supervisor",false);
+        call("desk","/accounts/staff",employee,403);
+        call("admin","/accounts/staff",Map.of("username","tester","name","模拟丙","role","desk","supervisor",false),400);
+        call("admin","/accounts/staff",Map.of("username","worker"+site,"name","模拟丙","role","desk","supervisor",true),400);
+        String old=call("admin","/accounts/staff",employee,200).get("code").asText();
+        String url="/accounts/"+userId("newworker");
+        call("admin","/accounts/staff",employee,409);
+        var output=call("admin","/accounts",null,200).toString();
+        assertFalse(output.contains(old) || output.contains("password") || output.contains("digest"));
+        var second=call("admin",url+"/invite",Map.of(),200).get("code").asText();
+        activate("newworker",old,400);
+        sql.update("UPDATE account_invitation SET expires_at=NOW() WHERE site_id=?",site);
+        activate("newworker",second,400);
+        var valid=call("admin",url+"/invite",Map.of(),200).get("code").asText();
+        call(null,"/activate",Map.of("username","newworker"+site,"code",valid,"password","short"),400);
+        activate("newworker",valid,200);
+        activate("newworker",valid,400);
+        call("newworker","/beds",null,200);
+        call("admin",url+"/sessions/revoke",Map.of(),200);
+        call("newworker","/me",null,401);
+        users.remove("newworker");
+        call("newworker","/me",null,200);
+        call("admin",url+"/position",Map.of("role","admin","supervisor",true),200);
+        call("newworker","/me",null,401);
+        users.remove("newworker");
+        assertTrue(call("newworker","/me",null,200).get("supervisor").asBoolean());
+        call("admin",url+"/invite",Map.of(),200);
+        call("newworker","/me",null,401);
+        call(null,"/login",Map.of("username","newworker"+site,"password",password),401);
+        assertFalse(call("admin","/audit",null,200).toString().contains(valid));
+    }
+
+    @Test void cannotLockSelfOutMoveAssignedNurseOrEditOtherSite() throws Exception {
+        checkIn();
+        call("admin","/accounts/"+(site+4)+"/status",Map.of("active",false),403);
+        call("admin","/accounts/"+(site+4)+"/invite",Map.of(),403);
+        call("admin","/accounts/"+(site+8)+"/sessions/revoke",Map.of(),404);
+        call("admin","/accounts/"+nurse+"/position",Map.of("role","desk","supervisor",false),409);
+        call("admin","/accounts/"+nurse+"/status",Map.of("active",false),409);
+        call("admin","/accounts/"+(site+5)+"/position",Map.of("role","desk","supervisor",false),403);
+        call("care","/accounts",null,403);
+        assertFalse(call("admin","/accounts",null,200).toString().contains("north"+site));
+    }
+
+    @Test void twoRelativesHaveIndependentScopesAndRevocation() throws Exception {
+        long stay=checkIn();
+        call("care","/records",entry(stay),200);
+        String path="/stays/"+stay;
+        call("desk",path+"/share",Map.of("enabled",true),400);
+        call("care",path+"/access",null,403);
+        call("desk",path+"/elder",Map.of("username","duplicate"+site,"verified",true),409);
+        var family=Map.of("username","child"+site,"name","模拟子女","kinship","女儿","existing",false,"verified",true);
+        var code=call("desk",path+"/families",family,200).get("code").asText();
+        long child=userId("child");
+        call("desk",access(stay,child),grant("CARE"),409);
+        String next=call("desk",access(stay,child)+"/invite",Map.of("verified",true),200).get("code").asText();
+        activate("child",code,400);
+        activate("child",next,200);
+        call("desk",access(stay,child)+"/invite",Map.of("verified",true),403);
+        assertTrue(call("child","/home",null,200).get("stay").isNull());
+        call("desk",access(stay,child),Map.of("scope","CARE","verified",false),400);
+        call("desk",access(stay,site+8),grant("CARE"),404);
+        call("desk",access(stay,child),grant("PROFILE"),200);
+        call("desk",access(stay,site+6),grant("CARE"),200);
+        var profile=call("child","/home",null,200);
+        assertEquals("PROFILE",profile.get("scope").asText());
+        assertEquals(0,profile.get("records").size());
+        assertEquals(0,profile.get("grants").size());
+        assertEquals(1,call("family","/home",null,200).get("records").size());
+        assertEquals(2,call("elder","/home",null,200).get("grants").size());
+        call("elder","/home/revoke",Map.of("stayId",stay,"accountId",site+6),200);
+        assertTrue(call("family","/home",null,200).get("stay").isNull());
+        assertEquals(1,call("child","/home",null,200).get("residents").size());
+        call("desk",access(stay,child)+"/unlink",Map.of("verified",true),200);
+        assertTrue(call("child","/home",null,200).get("stay").isNull());
+        call("desk",access(stay,child),grant("CARE"),404);
+    }
+
+    @Test void optionalEnrollmentAndMultipleResidents() throws Exception {
+        long first=checkIn();
+        var data=form(other,"SIM-NEW");
+        data.put("name","模拟第二人");
+        long second=call("desk","/stays",data,200).asLong();
+        String path="/stays/"+second;
+        assertFalse(call("desk",path+"/access",null,200).hasNonNull("elder"));
+        var body=Map.of("username","newelder"+site,"verified",true);
+        call("care",path+"/elder",body,403);
+        String code=call("desk",path+"/elder",body,200).get("code").asText();
+        activate("newelder",code,200);
+        assertEquals(second,call("newelder","/home",null,200).get("stay").get("id").asLong());
+        call("desk",access(first,site+6),grant("CARE"),200);
+        call("desk",access(second,site+6),grant("CARE"),404);
+        var relation=Map.of("username","family"+site,"name","模拟乙","kinship","儿子","existing",true,"verified",true);
+        call("desk",path+"/families",relation,400);
+        var verified=Map.of("username","family"+site,"name","family","kinship","儿子","existing",true,"verified",true);
+        call("desk",path+"/families",verified,200);
+        call("desk",path+"/families",verified,409);
+        call("desk",access(second,site+6),grant("PROFILE"),200);
+        var home=call("family","/home?stayId="+second,null,200);
+        assertEquals(2,home.get("residents").size());
+        assertEquals(second,home.get("stay").get("id").asLong());
+        call("desk",path+"/discharge",checkout(),200);
+        var expired=call("family","/home?stayId="+second,null,200);
+        assertTrue(expired.get("stay").isNull());
+        assertEquals(1,expired.get("residents").size());
+        call("desk",access(second,site+6),grant("CARE"),409);
+        call("admin","/accounts/"+(site+6)+"/status",Map.of("active",false),200);
+        call("admin","/accounts/"+(site+6)+"/status",Map.of("active",true),200);
+        call("family","/home",null,401);
+        users.remove("family");
+        assertTrue(call("family","/home",null,200).get("stay").isNull());
+    }
+
+    @Test void changePasswordAndThrottleFailedLogins() throws Exception {
+        String replacement=UUID.randomUUID().toString();
+        call("desk","/password",Map.of("original","wrong","password",replacement),400);
+        call("desk","/password",Map.of("original",password,"password",replacement),200);
+        call(null,"/login",Map.of("username","desk"+site,"password",password),401);
+        call(null,"/login",Map.of("username","desk"+site,"password",replacement),200);
+        for (int n=0;n<9;n++) {
+            call(null,"/login",Map.of("username","unknown"+site,"password",password),n<8?401:429);
+        }
+    }
+
+    @Test void resettingAnExistingRelativeIsLimitedToAdministratorAndNeverRestoresAccess() throws Exception {
+        long stay=checkIn();
+        long family=site+6;
+        call("desk",access(stay,family),grant("CARE"),200);
+        String token=call("admin","/accounts/"+family+"/invite",Map.of(),200).get("code").asText();
+        call("desk",access(stay,family)+"/invite",Map.of("verified",true),409);
+        call("desk",access(stay,family),grant("PROFILE"),409);
+        activate("family",token,200);
+        assertTrue(call("family","/home",null,200).get("stay").isNull());
+    }
+
+    @Test void invitationIsNotAnActiveNursingAssignment() throws Exception {
+        long stay=checkIn();
+        var worker=Map.of("username","learner"+site,"name","模拟学员","role","care","supervisor",false);
+        var token=call("admin","/accounts/staff",worker,200).get("code").asText();
+        long id=userId("learner");
+        assertFalse(call("desk","/staff",null,200).toString().contains("模拟学员"));
+        call("admin","/stays/"+stay+"/assign",Map.of("nurseId",id),400);
+        call("admin","/staff/"+id+"/status",Map.of("active",false),200);
+        call("admin","/accounts/"+id+"/status",Map.of("active",true),200);
+        activate("learner",token,400);
+        var code=call("admin","/accounts/"+id+"/invite",Map.of(),200).get("code").asText();
+        activate("learner",code,200);
+        call("admin","/stays/"+stay+"/assign",Map.of("nurseId",id),200);
     }
 }

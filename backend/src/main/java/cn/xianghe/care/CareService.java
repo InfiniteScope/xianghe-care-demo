@@ -32,6 +32,18 @@ public class CareService {
         return records.list(actor.siteId(), actor.is("care") ? actor.id() : null, null, actor.supervisor());
     }
 
+    public record Overview(LocalDate today, List<CareMapper.Day> days, long pending) {}
+
+    @Transactional(readOnly = true)
+    public Overview overview(Actor actor) {
+        actor.require("admin");
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        var days = records.dailyCounts(actor.siteId(), today.minusDays(6).atStartOfDay(),
+                today.plusDays(1).atStartOfDay());
+        long pending = actor.supervisor() ? records.pendingReview(actor.siteId()) : 0;
+        return new Overview(today, days, pending);
+    }
+
     private CareMapper.Current record(Actor actor, long id) {
         var current = records.lock(actor.siteId(), id);
         if (current == null) throw missing();

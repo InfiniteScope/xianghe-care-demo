@@ -10,7 +10,7 @@ const props = defineProps<{
   beds: Bed[]; nurses: Staff[]; people: Stay[]; initial: { bedId?: number; person?: Stay }
   loading: boolean; loadError: string
 }>()
-const emit = defineEmits<{ close: [bedId?: number]; refresh: [] }>()
+const emit = defineEmits<{ close: [bedId?: number, stayId?: number]; refresh: [] }>()
 const busy = ref(false)
 const error = ref('')
 const alert = ref<HTMLElement>()
@@ -86,7 +86,7 @@ async function admit() {
       nurseId: nurseId.value, admittedOn: admittedOn.value
     })
     toast(form.name + ' 已入住 ' + bed.value?.label + ' 床 · ' + stayCode(id))
-    emit('close', bedId.value)
+    emit('close', bedId.value, id)
   } catch (e) {
     // Keep the complete draft separate from refreshed room and admission data.
     error.value = (e as Error).message
@@ -187,7 +187,7 @@ async function admit() {
         </div>
       </section>
       <section>
-        <h3><ContactRound :size="18"/>登记家属</h3>
+        <h3><ContactRound :size="18"/>登记回拨联系人</h3>
         <div class="fields">
           <label class="field">家属姓名
             <input v-model.trim="form.contactName" :disabled="busy" required maxlength="40" placeholder="模拟家属姓名">
@@ -196,6 +196,7 @@ async function admit() {
             <input v-model.trim="form.contactPhone" type="tel" inputmode="numeric" :disabled="busy"
               required maxlength="15" placeholder="00000000001">
           </label>
+          <p class="hint full">仅用于回拨核验。自助查阅须在入住后另行授权。</p>
         </div>
       </section>
       <div class="row buttons">

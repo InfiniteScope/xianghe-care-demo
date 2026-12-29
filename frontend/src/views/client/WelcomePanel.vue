@@ -2,7 +2,7 @@
 import { Phone, Sun } from 'lucide-vue-next'
 import { dayLabel, weekday } from './dates'
 
-defineProps<{ name:string; elder:boolean; today:string; count:number; latest?:string }>()
+defineProps<{ name:string; elder:boolean; today:string; count:number; latest?:string; profileOnly?:boolean }>()
 defineEmits<{ contact:[] }>()
 </script>
 
@@ -15,9 +15,10 @@ defineEmits<{ contact:[] }>()
       <h1>
         <span class="name">{{ name }}<svg aria-hidden="true" viewBox="0 0 160 14" preserveAspectRatio="none">
           <path fill="#f1c772" d="M0 10C30 3 104 -5 151 4L159 7L142 7L154 10Q77 6 7 14L11 12Z"/>
-        </svg></span>{{ elder ? '，您好' : '的照护日常' }}
+        </svg></span>{{ elder ? '，您好' : profileOnly ? '的入住信息' : '的照护日常' }}
       </h1>
-      <p v-if="count && elder" class="report">今天有 <b>{{ count }}</b> 条记录</p>
+      <p v-if="profileOnly" class="report">本次入住仅共享基本资料</p>
+      <p v-else-if="count && elder" class="report">今天有 <b>{{ count }}</b> 条记录</p>
       <p v-else-if="count" class="report">今日已记录 <b>{{ count }}</b> 次照护<span v-if="latest">，最近一次在 {{ latest }}</span></p>
       <p v-else class="report">今天暂无可查看的照护记录</p>
       <button class="btn" @click="$emit('contact')">
@@ -101,5 +102,22 @@ h1 {
   @keyframes brush { from { transform:scaleX(.08); opacity:0 } }
   .today svg { animation:dawn .78s ease-out }
   @keyframes dawn { from { transform:rotate(-18deg); opacity:.55 } }
+}
+
+/* The teacup sits right of the greeting, even with extra-large text. */
+.welcome.personal { background:#fff2d9 }
+.personal .report { text-wrap:balance }
+.welcome.personal::before {
+  background-image:linear-gradient(90deg,#fff5e8cc 0%,#fff4df75 36%,transparent 61%),url('../../assets/tea.webp');
+  background-position:center,center 59%;
+}
+@container(max-width:650px) {
+  .welcome.personal::before {
+    background-image:linear-gradient(90deg,#fff2dedb 10%,#fff2dea8 42%,transparent 71%),url('../../assets/tea.webp');
+    background-position:center,60% 54%;
+  }
+}
+@container(max-width:390px) {
+  .welcome.personal::before {background-position:center,70% 55%}
 }
 </style>

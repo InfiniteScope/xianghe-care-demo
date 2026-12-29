@@ -3,7 +3,7 @@ from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 
 root = Path(__file__).resolve().parents[1]
-jar = root / 'backend/target/xianghe-0.2.0.jar'
+jar = root / 'backend/target/xianghe-0.3.0.jar'
 with ZipFile(jar) as built:
     static = 'BOOT-INF/classes/static/'
     dist = root / 'frontend/dist'
@@ -14,7 +14,7 @@ with ZipFile(jar) as built:
         assert built.read(static + name) == path.read_bytes(), name
     assert 'BOOT-INF/classes/schema.sql' in built.namelist()
     assert not any('.local' in f or f.endswith(('.pass','users.properties','.cnf')) for f in built.namelist())
-out = root / 'release/xianghe-0.2.0.zip'
+out = root / 'release/xianghe-0.3.0.zip'
 out.parent.mkdir(exist_ok=True)
 with ZipFile(out,'w',ZIP_DEFLATED) as packed:
     packed.write(jar,'xianghe.jar')

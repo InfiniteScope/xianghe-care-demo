@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS account (
  id BIGINT PRIMARY KEY AUTO_INCREMENT, site_id BIGINT NOT NULL,
  username VARCHAR(40) NOT NULL UNIQUE, password_hash VARCHAR(100) NOT NULL,
  name VARCHAR(40) NOT NULL, role VARCHAR(12) NOT NULL, active BOOLEAN NOT NULL DEFAULT TRUE,
+ activated BOOLEAN NOT NULL DEFAULT TRUE, reset_pending BOOLEAN NOT NULL DEFAULT FALSE, last_login_at DATETIME,
  supervisor BOOLEAN NOT NULL DEFAULT FALSE, session_epoch INT NOT NULL DEFAULT 0,
  person_id BIGINT, UNIQUE KEY (site_id,id), UNIQUE KEY (site_id,person_id,role),
  FOREIGN KEY(site_id) REFERENCES site(id), FOREIGN KEY(site_id,person_id) REFERENCES person(site_id,id)
@@ -77,4 +78,47 @@ CREATE TABLE IF NOT EXISTS audit (
  id BIGINT PRIMARY KEY AUTO_INCREMENT, site_id BIGINT NOT NULL, actor_id BIGINT NOT NULL, action VARCHAR(40) NOT NULL,
  detail VARCHAR(240) NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, KEY(site_id,id),
  FOREIGN KEY(site_id,actor_id) REFERENCES account(site_id,id)
+) ENGINE=InnoDB;
+
+-- 0.3.0。账号、经核验的关系和当次授权分别管理。旧 stay.shared 仅供升级读取。
+CREATE TABLE IF NOT EXISTS account_invitation (
+ site_id BIGINT NOT NULL, account_id BIGINT NOT NULL, digest CHAR(64) NOT NULL,
+ expires_at DATETIME NOT NULL, issued_by BIGINT NOT NULL, PRIMARY KEY(site_id,account_id),
+ FOREIGN KEY(site_id,account_id) REFERENCES account(site_id,id),
+ FOREIGN KEY(site_id,issued_by) REFERENCES account(site_id,id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS staff_assignment (
+ id BIGINT PRIMARY KEY AUTO_INCREMENT, site_id BIGINT NOT NULL, account_id BIGINT NOT NULL,
+ role VARCHAR(12) NOT NULL, supervisor BOOLEAN NOT NULL, assigned_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ ended_at DATETIME, assigned_by BIGINT,
+ current_staff BIGINT GENERATED ALWAYS AS (IF(ended_at IS NULL,account_id,NULL)) STORED,
+ UNIQUE KEY(site_id,current_staff), FOREIGN KEY(site_id,account_id) REFERENCES account(site_id,id),
+ FOREIGN KEY(site_id,assigned_by) REFERENCES account(site_id,id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS family_relationship (
+ site_id BIGINT NOT NULL, account_id BIGINT NOT NULL, person_id BIGINT NOT NULL,
+ kinship VARCHAR(16) NOT NULL, verified_by BIGINT, verified_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ active BOOLEAN NOT NULL DEFAULT TRUE, PRIMARY KEY(site_id,person_id,account_id),
+ FOREIGN KEY(site_id,account_id) REFERENCES account(site_id,id),
+ FOREIGN KEY(site_id,person_id) REFERENCES person(site_id,id),
+ FOREIGN KEY(site_id,verified_by) REFERENCES account(site_id,id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS stay_authorization (
+ id BIGINT PRIMARY KEY AUTO_INCREMENT, site_id BIGINT NOT NULL, stay_id BIGINT NOT NULL, account_id BIGINT NOT NULL,
+ scope VARCHAR(12) NOT NULL CHECK (scope IN ('PROFILE','CARE')), basis VARCHAR(32) NOT NULL,
+ granted_by BIGINT, granted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ revoked_by BIGINT, revoked_at DATETIME, end_reason VARCHAR(32),
+ recipient BIGINT GENERATED ALWAYS AS (IF(revoked_at IS NULL,account_id,NULL)) STORED,
+ UNIQUE KEY(site_id,stay_id,recipient), KEY(site_id,account_id,revoked_at),
+ FOREIGN KEY(site_id,stay_id) REFERENCES stay(site_id,id),
+ FOREIGN KEY(site_id,account_id) REFERENCES account(site_id,id),
+ FOREIGN KEY(site_id,granted_by) REFERENCES account(site_id,id),
+ FOREIGN KEY(site_id,revoked_by) REFERENCES account(site_id,id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS app_migration (
+ code VARCHAR(48) PRIMARY KEY, applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;

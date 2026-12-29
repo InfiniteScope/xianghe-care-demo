@@ -18,6 +18,9 @@ public class CareController {
     @GetMapping("/records")
     Api<List<CareMapper.Record>> list(@RequestAttribute Actor actor) { return Api.ok(service.list(actor)); }
 
+    @GetMapping("/records/overview")
+    Api<CareService.Overview> overview(@RequestAttribute Actor actor) { return Api.ok(service.overview(actor)); }
+
     @PostMapping("/records")
     Api<Long> add(@RequestAttribute Actor actor, @Valid @RequestBody CareService.Entry input) {
         return Api.ok(service.add(actor, input));
@@ -36,11 +39,20 @@ public class CareController {
     }
 
     @GetMapping("/home")
-    Api<HomeService.Home> home(@RequestAttribute Actor actor) { return Api.ok(home.home(actor)); }
+    Api<HomeService.Home> home(@RequestAttribute Actor actor,@RequestParam(required=false) Long stayId) {
+        return Api.ok(home.home(actor,stayId));
+    }
+
+    @GetMapping("/home/permissions")
+    Api<List<cn.xianghe.stay.AccessMapper.Resident>> permissions(@RequestAttribute Actor actor) {
+        return Api.ok(home.permissions(actor));
+    }
+
+    record Revoke(@Positive long stayId,@Positive Long accountId) {}
 
     @PostMapping("/home/revoke")
-    Api<Void> revoke(@RequestAttribute Actor actor) {
-        home.revoke(actor);
+    Api<Void> revoke(@RequestAttribute Actor actor,@Valid @RequestBody Revoke input) {
+        home.revoke(actor,input.stayId(),input.accountId());
         return Api.done();
     }
 

@@ -1,4 +1,4 @@
-:root{--ease:cubic-bezier(.22,.74,.24,1);--serif:"Songti SC","STSong","Noto Serif SC","SimSun",serif;--bg:#f5f6f1;--ink:#19382f;--sub:#586d65;--g:#12634e;--strong:#10543f;--soft:#e8f4ed;--line:#dfe6de;--paper:white;--rad:21px;--gap:20px;color:var(--ink);background:var(--bg);font:16px/1.55 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;font-variant-numeric:tabular-nums;-webkit-text-size-adjust:100%}
+:root{--ease:cubic-bezier(.22,.74,.24,1);--serif:"Songti SC","STSong","Noto Serif SC","SimSun",serif;--bg:#f3f6f2;--ink:#19382f;--sub:#586d65;--g:#12634e;--strong:#10543f;--soft:#e8f4ed;--line:#dce6df;--paper:white;--rad:21px;--gap:20px;color:var(--ink);background:var(--bg);font:16px/1.55 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;font-variant-numeric:tabular-nums;-webkit-text-size-adjust:100%}
 *{box-sizing:border-box}
 body,h1,h2,h3,h4,p,figure,fieldset{margin:0}
 h1,h2,h3,h4{line-height:1.35}
@@ -21,7 +21,7 @@ html:has(dialog[open]){overflow:hidden}
 .btn{min-height:46px;background:var(--g);color:white;border-radius:13px;padding:9px 18px;border:1px solid transparent;line-height:1.35}
 .btn.outline{background:var(--paper);border-color:#b7d4c5;color:var(--g)}
 .btn.danger{background:#ae462f;color:white}
-.card{background:white;padding:20px;border:1px solid var(--line);border-radius:var(--rad);min-width:0;box-shadow:0 1px 2px #1b402706,0 7px 24px -12px #193b3014}
+.card{background:white;padding:20px;border:1px solid var(--line);border-radius:var(--rad);min-width:0;box-shadow:0 2px 4px #1b402704,0 9px 26px -14px #193b3019}
 .tag{border-radius:9px;color:var(--g);background:var(--soft);padding:4px 10px;font-size:14px}
 .row,.split{display:flex;align-items:center;gap:10px;min-width:0}
 .split{justify-content:space-between;gap:12px}

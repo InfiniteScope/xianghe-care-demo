@@ -11,38 +11,30 @@ import static cn.xianghe.common.BizException.*;
 
 @Service
 public class AdminService {
-    public record Staff(long id, String name, String role, boolean active) {}
+    public record Staff(long id, String name, String role, boolean active, boolean activated) {}
     private final AccountMapper accounts;
-    private final StayMapper stays;
+    private final AccountService directory;
     private final BedMapper beds;
     private final ActivityMapper log;
-    public AdminService(AccountMapper accounts, StayMapper stays, BedMapper beds, ActivityMapper log) {
+    public AdminService(AccountMapper accounts, AccountService directory, BedMapper beds, ActivityMapper log) {
         this.accounts = accounts;
-        this.stays = stays;
+        this.directory = directory;
         this.beds = beds;
         this.log = log;
     }
 
     public List<Staff> staff(Actor actor) {
         actor.require("admin","desk");
-        var query = new QueryWrapper<Account>().select("id","role","name","active")
+        var query = new QueryWrapper<Account>().select("id","role","name","active","activated")
                 .eq("site_id", actor.siteId()).orderByAsc("id");
-        if (actor.is("desk")) query.eq("role","care").eq("active", true);
+        if (actor.is("desk")) query.eq("role","care").eq("active", true).eq("activated",true);
         else query.in("role","admin","desk","care");
         return accounts.selectList(query).stream().map(row ->
-                new Staff(row.id, row.name, row.role, row.active)).toList();
+                new Staff(row.id, row.name, row.role, row.active, row.activated)).toList();
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void status(Actor actor, long id, boolean active) {
-        actor.require("admin");
-        var account = accounts.lock(actor.siteId(), id);
-        if (account == null) throw missing();
-        if (!List.of("care","desk").contains(account.role)) throw denied();
-        if (account.active == active) return;
-        if (!active && stays.assigned(actor.siteId(), id) != 0) throw conflict("请先重新分配该护理员负责的长者");
-        accounts.setStatus(actor.siteId(), id, active);
-        log.log(actor, active ? "启用员工" : "停用员工", account.name);
+        directory.staffStatus(actor,id,active);
     }
 
     @Transactional

@@ -12,6 +12,8 @@ public class Account {
     public String role;
     public String name;
     public boolean active;
+    public boolean activated = true;
+    public boolean resetPending;
     public boolean supervisor;
     public Long personId;
     public int sessionEpoch;

@@ -35,3 +35,6 @@ mybatis-plus:
     banner: false
 xianghe:
   seed: ${XH_DEMO_USERS:}
+  demo-extra: ${XH_DEMO_EXTRA:}
+  tester-hash: ${XH_TESTER_HASH:}
+  trial-host: ${XH_TRIAL_HOST:}

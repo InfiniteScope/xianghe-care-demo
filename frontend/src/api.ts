@@ -25,7 +25,7 @@ export async function api<T=void>(path:string, body?:unknown):Promise<T>{
   } catch {
     throw new RequestError(0, write ? '连接中断，请刷新核对办理结果后再试' : '暂时无法连接中心，请检查网络后重试')
   }
-  if (response.status === 401 && !['/me','/login'].includes(path)) {
+  if (response.status === 401 && !['/me','/login','/activate'].includes(path)) {
     window.dispatchEvent(new Event('session-expired'))
   }
   const result = await response.json().catch(()=>null)

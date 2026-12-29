@@ -1,8 +1,17 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { defineAsyncComponent, ref } from 'vue'
 import { ArrowRight, Eye, EyeOff, KeyRound, UserRound, ShieldCheck, LoaderCircle } from 'lucide-vue-next'
 import type { Me } from '../types'
-import { api } from '../api'
+import { api,toast } from '../api'
+const PasswordDialog = defineAsyncComponent(()=>import('./PasswordDialog.vue'))
+const activating=ref(false)
+function activated(name:string){
+  username.value=name
+  error.value=''
+  password.value=''
+  activating.value=false
+  toast('激活成功，请使用新密码登录')
+}
 const emit = defineEmits<{ login:[user:Me] }>()
 const username = ref('')
 const password = ref('')
@@ -25,80 +34,126 @@ async function submit() {
 </script>
 <template>
   <main class="entry">
-    <div class="brand row"><img width="43" height="43" src="/leaf.svg" alt=""/>祥和颐养中心</div>
-    <form @submit.prevent="submit">
-      <h1>欢迎回家<span aria-hidden="true">。</span></h1>
-      <p class="muted">长者、家属与工作人员请使用各自的账号</p>
-      <label class="field">账号
-        <span class="control"><UserRound :size="21"/><input name="username" v-model.trim="username" autocomplete="username" autocapitalize="none" placeholder="请输入账号" maxlength="40" required /></span>
-      </label>
-      <label class="field" for="password">密码
-        <span class="control"><KeyRound :size="21"/>
-          <input id="password" name="password" v-model="password" :type="show?'text':'password'" placeholder="请输入密码" autocomplete="current-password" required maxlength="64"/>
-          <button class="show" type="button" :aria-label="show?'隐藏密码':'显示密码'" @click="show=!show"><EyeOff v-if="show" :size="22"/><Eye v-else :size="22"/></button>
+    <picture class="landscape" aria-hidden="true">
+      <source media="(max-width:900px)" srcset="../assets/lakeside-small.webp"/>
+      <img src="../assets/lakeside.webp" width="1496" height="842" alt="" fetchpriority="high"/>
+    </picture>
+    <form aria-label="祥和颐养中心登录" @submit.prevent="submit">
+      <div class="brand row"><img width="36" height="36" src="/leaf.svg" alt=""/>祥和颐养中心</div>
+      <div class="greeting">
+        <h1 id="welcome">欢迎回家</h1>
+        <p>长者、家属与工作人员请使用各自的账号</p>
+      </div>
+      <label class="field" for="username">账号
+        <span class="control">
+          <UserRound :size="21" aria-hidden="true"/>
+          <input id="username" name="username" v-model.trim="username" autocomplete="username"
+            autocapitalize="none" :spellcheck="false" placeholder="请输入账号" maxlength="40" required/>
         </span>
       </label>
+      <div class="field">
+        <div class="split"><label for="password">密码</label><button type="button" class="link activate" @click="activating=true">激活账号 / 忘记密码</button></div>
+        <span class="control">
+          <KeyRound :size="21" aria-hidden="true"/>
+          <input id="password" name="password" v-model="password" :type="show?'text':'password'"
+            placeholder="请输入密码" autocomplete="current-password" required maxlength="64"/>
+          <button class="show" type="button" :aria-label="show?'隐藏密码':'显示密码'" :aria-pressed="show" @click="show=!show">
+            <EyeOff v-if="show" :size="21"/><Eye v-else :size="21"/>
+          </button>
+        </span>
+      </div>
       <p class="error" role="alert" v-if="error">{{ error }}</p>
-      <button class="btn enter" :disabled="pending">{{ pending?'正在登录…':'登录' }}<LoaderCircle v-if="pending" class="spin" :size="21"/><ArrowRight v-else :size="20"/></button>
+      <button type="submit" class="btn enter" :disabled="pending">
+        {{ pending?'正在登录…':'登录' }}
+        <LoaderCircle v-if="pending" class="spin" :size="21"/><ArrowRight v-else :size="20"/>
+      </button>
+      <div class="caption row"><ShieldCheck :size="16"/>实训演示环境，请仅使用模拟资料</div>
     </form>
-    <div class="caption row"><ShieldCheck :size="17"/>实训演示环境，请仅使用模拟资料</div>
   </main>
+  <PasswordDialog v-if="activating" :username="username" @close="activating=false" @done="activated"/>
 </template>
 <style scoped>
+.activate{font-size:14px;min-height:24px}
 .entry{
-  min-height:100dvh;display:grid;align-items:center;grid-template-rows:auto 1fr auto;
-  grid-template-columns:minmax(0,1fr);position:relative;isolation:isolate;gap:32px;
-  padding:clamp(26px,6vh,72px) clamp(32px,8.2vw,180px);
-  background:#faf9f0;overflow:hidden;
+  isolation:isolate;min-height:100vh;min-height:100dvh;position:relative;display:grid;
+  grid-template-columns:minmax(0,1fr);place-items:center;padding:32px;
+  background:linear-gradient(170deg,#e7eee3,#fcf4df 46%,#d8e2cf);
 }
-.entry::before{
-  content:"";position:absolute;inset:0;z-index:-1;
-  background:linear-gradient(90deg,#f9f8ee 6%,#f9f8eef5 24%,#f9f8eea1 35%,transparent 53%),url('/garden.webp') 90% center/cover;
+.landscape,.landscape::after{position:absolute;inset:0;pointer-events:none}
+.landscape{z-index:-1}
+.landscape img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 55%}
+.landscape::after{content:"";background:linear-gradient(180deg,#f3dca212,transparent 55%,#163d3426)}
+form{
+  width:min(448px,100%);display:grid;grid-template-columns:minmax(0,1fr);gap:19px;
+  border-radius:30px;padding:34px 44px 28px;
+  border:1px solid #ffffffed;
+  background:linear-gradient(147deg,#fffdf6fa 12%,#fffffbf5 78%,#f5f7ebfa);
+  box-shadow:0 22px 70px -20px #1d402d54,0 3px 12px #6145150d;
 }
-.brand{font:800 24px/1.5 var(--serif);color:var(--strong);letter-spacing:2px}
-form{width:min(382px,100%);display:grid;gap:22px;animation:appear .44s var(--ease)}
-h1{font:800 clamp(40px,3.5vw,56px)/1.3 var(--serif);letter-spacing:.08em;color:#133e33}
-h1 span{color:#b87534}
-.muted{margin:-12px 0 10px;font-size:16px;color:#4f6459}
-.field{font-weight:600;font-size:17px;gap:8px}
+.brand,.caption{justify-content:center}
+.brand{gap:7px;font:800 19px/1.5 var(--serif);color:#16523d;letter-spacing:.07em}
+.greeting{text-align:center;margin:2px 0 6px}
+h1{display:flex;align-items:center;justify-content:center;gap:15px;font:800 38px/1.35 var(--serif);letter-spacing:.075em;color:#103f32}
+h1::before,h1::after{content:"";width:34px;height:1px;background:linear-gradient(90deg,transparent,#c28c45)}
+h1::after{transform:scaleX(-1)}
+.greeting p{margin-top:8px;color:#53675e;font-size:15px;text-wrap:balance}
+.field{gap:7px;font-weight:620;font-size:16px;color:#244a3c}
 .control{display:flex;align-items:center;position:relative;color:#59796b}
 .control>svg{position:absolute;left:16px;pointer-events:none}
 .control input:not([type=radio]):not([type=checkbox]){
-  color:var(--ink);font-weight:400;padding:13px 46px;min-height:55px;
-  border-color:#cdd9cf;border-radius:13px;box-shadow:0 2px 6px #253d3010;background:#fffefaed
+  color:var(--ink);font-weight:400;padding:12px 48px 12px 47px;min-height:53px;
+  border-color:#cddad0;border-radius:13px;box-shadow:0 2px 3px #253d3005;background:#fff
 }
-.control input:not([type=radio]):not([type=checkbox]):focus{border-color:#23836a;box-shadow:0 0 0 4px #21876720;background:white}
+.control input:not([type=radio]):not([type=checkbox]):focus{border-color:#23836a;box-shadow:0 0 0 4px #2187671a}
 .control:focus-within{color:var(--strong)}
-.show{position:absolute;right:3px;width:48px;height:48px;display:grid;place-items:center}
-.enter{position:relative;min-height:56px;font-size:19px;letter-spacing:.12em;margin-top:7px;border-radius:14px;box-shadow:0 8px 22px -7px #12634e59}
-.enter svg{position:absolute;right:20px;transition:transform .25s var(--ease)}
+.show{position:absolute;right:3px;width:46px;height:46px;display:grid;place-items:center;border-radius:11px}
+.show:hover{background:#eff5f0}
+.enter{position:relative;min-height:54px;margin-top:6px;font-size:18px;letter-spacing:.2em;text-indent:.2em;
+  border-radius:14px;background:linear-gradient(107deg,#167257,#105b49);box-shadow:0 7px 17px -6px #12634e59}
+.enter svg{position:absolute;right:20px;transition:transform .24s var(--ease)}
 .enter:not(:disabled):hover svg{transform:translateX(4px)}
 .spin{animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.caption{font-size:14px;color:#486156;gap:6px}
-@media(min-width:751px) and (max-aspect-ratio:17/10){
-  .entry::before{background-position:0 0,77% center;background-size:cover,auto 100%}
-  .entry{padding-inline:7vw}
-  form{width:min(36vw,380px)}
+.caption{font-size:13px;color:#5c7065;gap:5px}
+@media (min-width:761px) and (max-aspect-ratio:3/2){
+  .landscape img{object-position:21% 50%}
+  form{width:min(412px,48vw);padding-inline:32px}
 }
-@media(min-width:751px) and (max-aspect-ratio:14/10){
-  .entry{padding-inline:5vw}
-  .entry::before{background:linear-gradient(90deg,#f9f8ee 12%,#f9f8eef2 34%,#f9f8ee44 58%,transparent 75%),url('/garden.webp') 67% center/auto 100%}
-  form{width:min(40vw,380px)}
+@media(max-width:760px),(max-aspect-ratio:4/5){
+  .entry{padding:clamp(112px,22dvh,240px) clamp(14px,5vw,32px) max(22px,env(safe-area-inset-bottom));align-content:center;background:#f3f3e9}
+  .landscape{bottom:auto;height:clamp(225px,42dvh,510px)}
+  .landscape img{object-position:10% 59%}
+  .landscape::after{background:linear-gradient(180deg,transparent 66%,#f3f3e9 100%)}
+  form{width:min(426px,100%);gap:16px;padding:25px clamp(19px,6vw,32px) 23px;border-radius:25px;
+       box-shadow:0 16px 44px -19px #21432d42;background:#fffef9}
+  .greeting{margin:0 0 4px}
+  .brand{font-size:18px}.brand img{width:32px;height:32px}
+  h1{font-size:32px;gap:10px}
+  .greeting p{font-size:14px;margin-top:5px}
+  .caption{font-size:12px}.enter{margin-top:3px}
 }
-@media(max-width:750px),(max-aspect-ratio:4/5){
-  .entry{padding:22px clamp(22px,7vw,75px) max(24px,env(safe-area-inset-bottom));gap:20px;justify-items:center}
-  .entry::before{height:clamp(170px,35vh,390px);background:linear-gradient(0deg,#faf9f0 0%,transparent 28%),url('/garden.webp') 90% 34%/cover}
-  .brand{background:#fffef8ed;border-radius:28px;padding:2px 14px 2px 6px;justify-self:start;margin-bottom:clamp(94px,21vh,250px);font-size:18px;gap:4px}
-  .brand img{width:32px;height:34px}
-  .entry form{gap:17px;width:min(390px,100%)}h1{font-size:34px}
-  .muted{font-size:15px;margin:-8px 0 5px}.caption{font-size:13px}
+@media (max-height:710px) and (orientation:portrait){
+  .entry{padding-top:15dvh;padding-bottom:14px}
+  .landscape{height:24dvh}
+  .landscape img{object-position:10% 86%}
+  .landscape::after{background:linear-gradient(180deg,transparent 74%,#f3f3e9 100%)}
+  form{gap:11px;padding-block:18px}
+  .field{gap:4px}.greeting p{font-size:13px}h1{font-size:28px}
 }
-@media(max-height:550px) and (orientation:landscape){
-  .entry{gap:10px;padding:12px 5vw;justify-items:start}
-  .brand{margin-bottom:0;font-size:19px;padding:0;background:none}.brand img{width:33px;height:32px}
-  .entry form{gap:10px;width:min(340px,49vw)}.entry::before{height:100%;background:linear-gradient(90deg,#faf9f0 10%,#faf9f0d6 40%,transparent 68%),url('/garden.webp') 88% center/cover}
-  .muted,.caption,h1{display:none}.enter{min-height:45px}.field{font-size:15px;gap:3px}
-  .control input:not([type=radio]):not([type=checkbox]){min-height:44px;padding-block:9px;font-size:16px}
+@media (min-height:711px) and (max-height:800px) and (max-width:480px){
+  .landscape{height:36dvh}
+}
+@media(max-height:620px) and (orientation:landscape){
+  .entry{padding:12px 5vw}
+  .landscape{height:100%}.landscape img{object-position:center}
+  .landscape::after{background:none}
+  .entry form{gap:10px;width:min(360px,64vw);padding:18px 28px;border-radius:21px}
+  .brand{font-size:18px}.brand img{width:30px;height:30px}
+  .greeting{display:none}
+  .field{gap:3px;font-size:15px}.enter{min-height:45px;margin-top:3px}
+  .control input:not([type=radio]):not([type=checkbox]){min-height:44px;padding-block:8px;font-size:16px}
+}
+@media(max-height:350px) and (orientation:landscape){
+  .entry form{gap:6px;padding-block:12px}.caption{display:none}
 }
 </style>

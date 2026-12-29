@@ -31,4 +31,5 @@ dialog::backdrop{background:#0e2c244d;backdrop-filter:blur(2px)}
   @keyframes dim{from{opacity:0}}
 }
 @media(min-width:800px){dialog:has(.registration){width:620px}}
+dialog:has(.identity-picker){width:min(744px,calc(100% - 24px))}
 </style>

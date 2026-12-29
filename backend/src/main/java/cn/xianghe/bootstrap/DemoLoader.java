@@ -1,5 +1,6 @@
 package cn.xianghe.bootstrap;
 
+import cn.xianghe.auth.DemoAccounts;
 import org.springframework.boot.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -12,6 +13,7 @@ import java.util.*;
 import java.io.IOException;
 
 @Component
+@org.springframework.core.annotation.Order(0)
 public class DemoLoader implements ApplicationRunner {
     private static final String[] NAMES = ("陈桂芳 周建民 魏淑华 李文松 徐秀琴 杨春华 孙德荣 刘素兰 " +
             "何长青 吴晓英 王志明 孔玉珍 马明芳 许文斌 汪秋霞 周知远 林淑兰 赵松年 杜小娟 沈春玲 " +
@@ -72,15 +74,15 @@ public class DemoLoader implements ApplicationRunner {
 
     private void accounts(Properties keys) {
         var bcrypt = new BCryptPasswordEncoder();
-        String[] users = "desk desk2 care care2 care3 care4 care5 care6 care7 care8 admin elder family".split(" ");
+        var users = DemoAccounts.USERS;
         String[] names = "刘芳 陈欣 张晓梅 王敏 郑静 曾燕 李娟 杜文静 阮风 吴晓丹 王明远 林淑兰 苏婉".split(" ");
-        for (int i=0;i<users.length;i++) {
-            String secret = keys.getProperty(users[i]);
+        for (int i=0;i<users.size();i++) {
+            String secret = keys.getProperty(users.get(i));
             if (secret == null || secret.length()<10) throw new IllegalArgumentException("请检查本机演示账号文件");
             db.update("""
                 INSERT INTO account(id,site_id,username,password_hash,name,role,person_id,supervisor)
                 VALUES(?,1,?,?,?,?,?,?)
-                """,i+1,users[i],bcrypt.encode(secret),names[i],users[i].replaceAll("[0-9]",""),i>=11 ? 17 : null,users[i].equals("admin"));
+                """,i+1,users.get(i),bcrypt.encode(secret),names[i],DemoAccounts.role(users.get(i)),i>=11 ? 17 : null,users.get(i).equals("admin"));
         }
     }
 
