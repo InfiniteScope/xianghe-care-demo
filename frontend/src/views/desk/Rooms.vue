@@ -8,6 +8,9 @@ const props = defineProps<{ beds: Bed[]; floor: number }>()
 const emit = defineEmits<{ choose: [bed: Bed]; 'update:floor': [floor: number] }>()
 const query = ref('')
 const status = ref('')
+const allFloors = ref(false)
+const search = computed(() => query.value.normalize('NFKC').trim().toLowerCase())
+const filtering = computed(() => !!(search.value || status.value || allFloors.value))
 const filters = [
   { id: '', title: '全部' }, { id: 'FREE', title: '有空床' },
   { id: 'OCCUPIED', title: '有入住' }
@@ -22,29 +25,32 @@ const floors = computed(() => {
 })
 
 const rooms = computed(() => {
-  const byRoom = new Map<string, Bed[]>()
+  const byRoom = new Map<string, { room: string; floor: number; list: Bed[]; free: number }>()
   for (const bed of props.beds) {
-    if (bed.floor !== props.floor) continue
-    if (!byRoom.has(bed.room)) byRoom.set(bed.room, [])
-    byRoom.get(bed.room)!.push(bed)
+    if (!allFloors.value && bed.floor !== props.floor) continue
+    const key = bed.floor + '/' + bed.room
+    const row = byRoom.get(key) ?? { room: bed.room, floor: bed.floor, list: [] as Bed[], free: 0 }
+    byRoom.set(key, row)
+    if (bed.state === 'FREE') row.free++
+    if (status.value && bed.state !== status.value) continue
+    if (search.value && ![bed.label, bed.room, bed.personName, bed.personId ? codeOf(bed.personId) : '']
+      .some(value => value?.normalize('NFKC').toLowerCase().includes(search.value))) continue
+    row.list.push(bed)
   }
-  const search = query.value.trim().toLowerCase()
-  return [...byRoom].sort(([a], [b]) => a.localeCompare(b))
-    .filter(([, list]) => list.some(bed =>
-      (!status.value || bed.state === status.value) &&
-      [bed.label, bed.personName, bed.personId ? codeOf(bed.personId) : '']
-        .some(text => text?.toLowerCase().includes(search))))
-    .map(([room, list]) => ({
-      room,
-      list: list.sort((a, b) => a.label.localeCompare(b.label)),
-      free: list.filter(bed => bed.state === 'FREE').length
-    }))
+  return [...byRoom.values()].filter(row => row.list.length)
+    .sort((a,b) => a.floor-b.floor || a.room.localeCompare(b.room))
+    .map(row => ({ ...row, list: row.list.sort((a,b) => a.label.localeCompare(b.label)) }))
 })
+const matches = computed(() => rooms.value.reduce((total,room) => total + room.list.length, 0))
 
 function showFloor(floor: number) {
+  allFloors.value = false
+  emit('update:floor', floor)
+}
+function clearFilters() {
+  allFloors.value = false
   query.value = ''
   status.value = ''
-  emit('update:floor', floor)
 }
 
 function label(bed: Bed) {
@@ -56,7 +62,8 @@ function label(bed: Bed) {
 <template>
   <section v-if="beds.length" class="card filters" aria-label="筛选房间">
     <div class="floors" role="group" aria-label="选择楼层">
-      <button v-for="[num, count] in floors" :key="num" :aria-pressed="floor === num" @click="showFloor(num)">
+      <button :aria-pressed="allFloors" @click="allFloors = true">全院</button>
+      <button v-for="[num, count] in floors" :key="num" :aria-pressed="!allFloors && floor === num" @click="showFloor(num)">
         {{ num }} 楼 <small>{{ count }} 空</small>
       </button>
     </div>
@@ -67,14 +74,20 @@ function label(bed: Bed) {
     </div>
     <label class="search">
       <Search :size="18" />
-      <input v-model="query" type="search" aria-label="在本层查找房间号、长者姓名或编号" placeholder="本层房号、姓名或编号">
+      <input v-model="query" type="search" aria-label="查找房号、床号、姓名或档案号" placeholder="房号、床号、姓名或档案号"
+        @input="allFloors = !!($event.target as HTMLInputElement).value.trim()" @keydown.esc="clearFilters">
     </label>
   </section>
+  <div v-if="beds.length && filtering" class="result split">
+    <span role="status">{{ allFloors ? '全院' : floor + ' 楼' }}匹配 {{ rooms.length }} 间房、{{ matches }} 张床</span>
+    <button class="link" @click="clearFilters">清除筛选</button>
+  </div>
   <TransitionGroup v-if="rooms.length" name="doors" tag="div" class="room-grid">
-    <section v-for="room in rooms" :key="room.room" class="room card" :class="{ available: room.free }">
+    <section v-for="room in rooms" :key="room.floor + '/' + room.room" class="room card" :class="{ available: room.free }">
       <div class="split">
         <h3 class="row"><DoorOpen :size="19" />{{ room.room }} 室</h3>
-        <span class="capacity" :class="{ free: room.free }">{{ room.free ? room.free + ' 床可用' : '已满' }}</span>
+        <span v-if="filtering" class="capacity">{{ room.floor }} 楼 · {{ room.list.length }} 床匹配</span>
+        <span v-else class="capacity" :class="{ free: room.free }">{{ room.free ? room.free + ' 床可用' : '已满' }}</span>
       </div>
       <button v-for="bed in room.list" :key="bed.id" :class="['bed', bed.state]"
         :aria-label="bed.label + ' 床，' + label(bed)" @click="emit('choose', bed)">
@@ -87,13 +100,14 @@ function label(bed: Bed) {
     </section>
   </TransitionGroup>
   <div v-else-if="beds.length" class="card empty">
-    本层没有符合条件的房间
-    <button class="link" @click="showFloor(floor)">清除筛选</button>
+    没有符合条件的床位，请调整楼层、状态或关键词。
   </div>
   <div v-else class="card empty">本院暂无床位，请联系院方管理员添加房间。</div>
 </template>
 
 <style scoped>
+.result { color:var(--sub); font-size:15px; padding-inline:4px; gap:8px; flex-wrap:wrap }
+.result button { min-height:40px }
 .filters { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; padding: 12px 16px; }
 .floors, .states { display: flex; gap: 3px; flex-wrap: wrap; align-items: center; }
 .filters button { color: var(--sub); padding: 0 13px; min-height: 42px; font-weight: 600; border-radius: 11px; }
