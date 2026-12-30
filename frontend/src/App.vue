@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { BedDouble, CalendarDays, ChevronDown, ClipboardList, ContactRound, FlaskConical, HandHeart, Heart,
-  History, House, IdCard, KeyRound, LayoutDashboard, LogOut, ShieldCheck, MessageSquareText, ScrollText, Sun, Users } from 'lucide-vue-next'
+  History, House, IdCard, KeyRound, LayoutDashboard, LogOut, ShieldCheck, MessageSquareText, ScrollText, Sun, Users,
+  Soup, Footprints, Grid2X2, HeartHandshake } from 'lucide-vue-next'
 import Login from './components/Login.vue'
 import { roleTitles as titles, type Me, type Role } from './types'
 import { api, notice, toast } from './api'
@@ -10,6 +11,11 @@ const Desk = defineAsyncComponent(()=>import('./views/Desk.vue'))
 const Staff = defineAsyncComponent(()=>import('./views/Staff.vue'))
 const Client = defineAsyncComponent(()=>import('./views/Client.vue'))
 const Accounts = defineAsyncComponent(()=>import('./views/staff/Accounts.vue'))
+const Meals = defineAsyncComponent(()=>import('./views/Meals.vue'))
+const Outings = defineAsyncComponent(()=>import('./views/Outings.vue'))
+const CarePlans = defineAsyncComponent(()=>import('./views/CarePlans.vue'))
+const Modal = defineAsyncComponent(()=>import('./components/Modal.vue'))
+const more = ref(false)
 const PasswordDialog = defineAsyncComponent(()=>import('./components/PasswordDialog.vue'))
 const changePassword=ref(false)
 const TestSwitcher = defineAsyncComponent(()=>import('./components/TestSwitcher.vue'))
@@ -30,12 +36,27 @@ const date = ref(today())
 const ready = ref(false)
 const page = ref('home')
 const client = computed(()=> me.value?.role==='elder'||me.value?.role==='family')
-const items = computed(()=>me.value ? nav[me.value.role] : [])
-const panel = computed(()=>client.value ? Client : me.value?.role==='desk'?Desk:page.value==='accounts'?Accounts:Staff)
+const items = computed<Tab[]>(()=>{
+  if(!me.value) return []
+  const role = me.value.role
+  const list = [...nav[role]]
+  list.push(['meals',role==='admin'?'膳食管理':'一周菜谱',Soup])
+  if(role==='elder'||role==='admin'||role==='care') list.push(['care-plans','护理套餐',HeartHandshake])
+  if(role!=='family') list.push(['outings','外出登记',Footprints])
+  return list
+})
+const isExtra = computed(()=>items.value.slice(4).some(([key])=>key===page.value))
+const panel = computed(()=>{
+  if (page.value==='meals') return Meals
+  if (page.value==='outings') return Outings
+  if (page.value==='care-plans') return CarePlans
+  return client.value ? Client : me.value?.role==='desk'?Desk:page.value==='accounts'?Accounts:Staff
+})
 const changes = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('xianghe-session')
 
 function navigate(target:string) {
   menu.value = false
+  more.value = false
   if(!items.value.some(t=>t[0]===target)) target='home'
   page.value = target
   if(location.hash!=='#'+target) history.replaceState(null,'','#'+target)
@@ -43,6 +64,7 @@ function navigate(target:string) {
   window.scrollTo(0,0)
 }
 function clear() {
+  more.value=false
   changePassword.value=false
   me.value=undefined
   switching.value=false
@@ -88,16 +110,28 @@ onMounted(async()=>{
   <Login v-else-if="!me" @login="login" />
   <div v-else class="frame" :class="{client,elder:me.role==='elder'}" @click="menu=false" @keydown.esc="menu=false">
     <header>
-      <button v-if="me.testMode" class="row test-switch" aria-haspopup="dialog" @click="switching=true">
+      <button v-if="me.testMode" class="row test-switch" aria-label="测试模式 切换身份" aria-haspopup="dialog" @click="switching=true">
         <FlaskConical :size="18"/>测试模式<span>切换身份</span><ChevronDown :size="16"/>
       </button>
       <div v-else class="brand row"><img src="/leaf.svg" alt="" width="37" height="37"/>祥和颐养中心</div>
-      <span class="campus">{{ me.siteName }}</span>
+      <span class="campus" :title="me.siteName">{{ me.siteName }}</span>
+      <nav aria-label="功能导航" :class="{extended:items.length>5}">
+        <div v-if="!client" class="nav-label">{{ me.role==='desk' ? '前台接待' : me.role==='admin' ? '院务管理' : '护理工作' }}</div>
+        <button v-for="([key,label,icon],index) in items" :key="key" :aria-current="key===page?'page':undefined"
+          :data-extra="index>=4" :aria-label="label"
+          :class="{active:key===page}" @click="navigate(key)">
+          <component :is="icon" :size="22"/><span :data-compact="label==='今天的照护'?'今日照护':label==='入退住记录'?'入退记录':undefined">{{ label }}</span>
+        </button>
+        <button v-if="items.length>5" type="button" class="more" :class="{active:isExtra}" aria-haspopup="dialog" @click="more=true">
+          <Grid2X2 :size="22"/><span>更多</span>
+        </button>
+        <div v-if="!client" class="hills" aria-hidden="true"></div>
+      </nav>
       <span v-if="!client" class="today row"><CalendarDays :size="17" />{{date}}</span>
       <div class="account">
         <button class="row open" :aria-expanded="menu" @click.stop="menu=!menu">
           <span class="avatar">{{ me.name.slice(0,1) }}</span><span class="role">{{titles[me.role]}}</span>
-          <strong>{{me.name}}</strong><ChevronDown :size="17"/>
+          <strong :title="me.name">{{me.name}}</strong><ChevronDown :size="17"/>
         </button>
         <div class="account-menu" v-if="menu">
           <b>{{ me.name }} · {{ titles[me.role] }}</b>
@@ -108,15 +142,14 @@ onMounted(async()=>{
         </div>
       </div>
     </header>
-    <nav aria-label="功能导航">
-      <div v-if="!client" class="nav-label">{{ me.role==='desk' ? '前台接待' : me.role==='admin' ? '院务管理' : '护理工作' }}</div>
-      <button v-for="[key,label,icon] in items" :key="key" :aria-current="key===page?'page':undefined"
-        :class="{active:key===page}" @click="navigate(key)">
-        <component :is="icon" :size="22"/><span>{{ label }}</span>
-      </button>
-      <div v-if="!client" class="hills" aria-hidden="true"></div>
-    </nav>
     <main><component :is="panel" :key="me.id+':'+page" :page="page" :me="me" @navigate="navigate"/></main>
+    <Modal v-if="more" :title="client?'更多服务':'更多院务'" @close="more=false">
+      <div class="shortcuts">
+        <button v-for="[key,label,icon] in items.slice(4)" :key="key" class="btn" :class="{outline:key!==page}" @click="navigate(key)">
+          <component :is="icon" :size="20"/>{{label}}
+        </button>
+      </div>
+    </Modal>
     <PasswordDialog v-if="changePassword" change :username="me.username" @done="changed" @close="changePassword=false"/>
     <TestSwitcher v-if="me.testMode && switching" :me="me" @close="switching=false" @select="login"/>
   </div>
@@ -131,10 +164,14 @@ header{display:flex;align-items:center;gap:16px;position:sticky;top:0;z-index:10
 .test-switch:hover{background:#ffedc6}
 @media(max-width:380px){.test-switch{font-size:13px;gap:4px;padding:0 8px}}
 .brand{font-family:var(--serif);font-weight:800;letter-spacing:1px;font-size:21px;color:var(--strong);gap:7px}
-.campus{border-left:1px solid var(--line);padding-left:16px;color:var(--sub);font-size:15px}
+.campus{border-left:1px solid var(--line);padding-left:16px;color:var(--sub);font-size:15px;max-width:9em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.test-switch,.brand{flex:none;white-space:nowrap}
 .today{margin-left:auto;color:var(--sub);gap:7px;font-size:14px}
 .today+.account{margin-left:4px;padding-left:20px;border-left:1px solid var(--line)}
-.account{position:relative;margin-left:auto}
+.account{position:relative;margin-left:auto;min-width:0;z-index:12}
+.open{max-width:100%;white-space:nowrap}
+.open strong{overflow:hidden;text-overflow:ellipsis}
+.avatar,.role{flex:none}
 .avatar{display:grid;place-items:center;width:39px;height:39px;border-radius:50%;font-size:14px;font-weight:650;color:var(--g);background:var(--soft)}
 .role{color:var(--sub);font-size:14px}
 .account-menu{position:absolute;right:0;top:calc(100% + 12px);width:224px;border-radius:17px;padding:17px 19px 8px;background:white;box-shadow:0 9px 32px #163b2f1c;border:1px solid var(--line)}
@@ -144,6 +181,10 @@ nav{z-index:6;display:flex;position:fixed;inset:var(--bar) auto 0 0;width:var(--
 nav button{display:flex;align-items:center;gap:13px;padding:14px 20px;border-radius:13px;font-size:16px;font-weight:520;color:#50665d}
 nav button.active{color:var(--g);font-weight:700;background:var(--soft)}
 nav button:hover{background:#f0f7f2}
+nav button.more{display:none}
+.shortcuts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.shortcuts button{padding:14px 5px;font-size:15px}
+.elder .shortcuts button{font-size:19px;min-height:58px}
 .nav-label,.hills{display:none}
 .open[aria-expanded="true"]>svg{transform:rotate(180deg)}
 .open>svg{transition:transform .2s var(--ease)}
@@ -169,9 +210,11 @@ main{margin-left:var(--side);padding:28px clamp(20px,3vw,52px) 54px;min-width:0}
 @media(max-height:650px){.hills{display:none}}
 
 .client{--side:0px}
-.client header{padding-inline:max(3vw,calc((100% - 1180px)/2))}
-.client nav{inset:0 auto auto 50%;transform:translateX(-50%);flex-direction:row;align-items:center;width:auto;height:calc(var(--bar) - 1px);padding:0;z-index:11;border:none;background:transparent}
-.client nav button{padding:11px 14px;gap:8px;position:relative}
+.client header{padding-inline:max(3vw,calc((100% - 1336px)/2))}
+/* 院名、导航和账号共享一行空间，院名出现时导航随可用空间移动。 */
+.client nav{position:static;flex:0 0 auto;flex-direction:row;align-items:center;width:auto;margin-inline:auto;white-space:nowrap;height:calc(var(--bar) - 1px);padding:0;border:none;background:transparent;overflow:visible}
+.client .account{margin-left:0}
+.client nav button{padding:11px 10px;gap:7px;position:relative}
 .client nav button.active{background:transparent}
 .client nav button.active::after{content:"";position:absolute;inset:auto 18px -9px;height:3px;border-radius:2px;background:var(--g);animation:grow .2s var(--ease)}
 @keyframes grow{from{transform:scaleX(.4);opacity:.1}}
@@ -179,7 +222,12 @@ main{margin-left:var(--side);padding:28px clamp(20px,3vw,52px) 54px;min-width:0}
 .client .role{display:none}
 .test-switch~.account .role{display:inline}
 }
-@media(max-width:1150px){.client .campus{display:none}}
+@media(max-width:1430px){.client .campus{display:none}}
+@media(min-width:991px) and (max-width:1290px){
+  .client nav button{padding-inline:8px;gap:5px;font-size:17px}
+  .client nav button>svg{display:none}
+  .client .test-switch span{display:none}
+}
 @media(max-width:990px){
 .frame{--side:0px;--bar:63px}
 header{padding:0 18px}
@@ -192,23 +240,32 @@ main{padding:20px 16px calc(98px + env(safe-area-inset-bottom))}
 @media(max-width:580px){
 header{gap:6px;padding:0 13px}.brand{font-size:17px;gap:4px}.brand img{width:30px}
 .role,.campus{display:none}.open{gap:5px;font-size:15px}.avatar{width:32px;height:32px;font-size:12px}
-.test-switch~.account .open{display:grid;grid-template-columns:1fr 17px;gap:1px 5px;line-height:1.35;min-height:42px;text-align:right}
+.test-switch~.account .open{display:grid;grid-template-columns:minmax(0,1fr) 17px;gap:1px 5px;line-height:1.35;min-height:42px;text-align:right}
 .test-switch~.account .avatar{display:none}
 .test-switch~.account .role{display:block;grid-area:2/1;font-size:12px}
 .test-switch~.account .open svg{grid-area:1/2/3/3}
-nav:has(> button:nth-child(6)) button{font-size:12px}
-nav:has(> button:nth-child(7)){padding-inline:2px}
-nav:has(> button:nth-child(7)) button{font-size:clamp(10px,3.12vw,12px);padding-inline:0;letter-spacing:-.02em}
+nav button,.elder nav button{font-size:clamp(13px,3.9vw,16px);letter-spacing:-.015em}
 }
-@media(max-width:360px){.avatar{display:none}.brand{font-size:16px}nav:has(> button:nth-child(6)) button{max-width:43px}}
+@media(max-width:360px){.avatar{display:none}.brand{font-size:16px}}
+@media(max-width:990px){
+  nav.extended button[data-extra="true"]{display:none}
+  nav.extended button.more{display:flex}
+  nav span[data-compact]{font-size:0}
+  nav span[data-compact]::after{content:attr(data-compact);font-size:clamp(13px,3.9vw,16px)}
+  nav button span{white-space:nowrap}
+}
 @media(max-height:535px) and (orientation:landscape) and (max-width:990px){
-.frame{--bar:48px}header{position:relative}
-nav{inset:0 0 auto;position:sticky;padding:4px;background:#fff;border-bottom:1px solid var(--line)}
+.frame{--bar:48px}
+header{display:grid;grid-template-columns:auto auto 1fr auto;grid-template-rows:var(--bar) auto;row-gap:0;top:calc(-1 * var(--bar));height:auto}
+.account{grid-area:1/4/2/5}
+.today{grid-area:1/3/2/4}
+nav{position:static;grid-area:2/1/3/-1;padding:4px 0;background:#fff;box-shadow:none}
 nav button{flex-direction:row;font-size:14px;min-height:40px;gap:6px}
-nav:has(> button:nth-child(7)){gap:0}
-nav:has(> button:nth-child(7)) button{font-size:clamp(12px,1.87vw,14px);padding-inline:1px}
-@media(max-width:680px){nav:has(> button:nth-child(7)) svg{display:none}}
 nav button svg{width:17px}.elder nav button{font-size:16px}
 main{padding:15px 18px 35px}
+}
+@media(max-height:535px) and (orientation:landscape) and (max-width:635px){
+  nav button svg{display:none}
+  header{column-gap:6px}
 }
 </style>

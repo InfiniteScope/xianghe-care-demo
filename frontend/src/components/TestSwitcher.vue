@@ -95,7 +95,7 @@ onMounted(refresh)
       <div class="current split">
         <div>
           <strong>{{me.siteName}} · {{me.name}} / {{roleTitles[me.role]}}</strong>
-          <p>{{abilities[me.role]}}{{me.supervisor?'，可复核换岗争议':''}}</p>
+          <p>{{abilities[me.role]}}{{me.supervisor?'，可复核换岗或退住后的护理异议':''}}</p>
         </div>
         <button v-if="sameFamily.size" type="button" class="row related" :aria-pressed="group==='linked'" @click="filter(group==='linked'?'':'linked')"><UsersRound :size="17"/>同一家庭</button>
       </div>

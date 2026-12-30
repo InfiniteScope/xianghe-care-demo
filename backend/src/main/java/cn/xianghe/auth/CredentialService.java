@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.time.*;
 import java.util.*;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
@@ -21,7 +22,6 @@ public class CredentialService {
     private final SecureRandom random = new SecureRandom();
     private final Attempts activation = new Attempts();
     private final Attempts changes = new Attempts();
-    private final String unusable = encoder.encode(UUID.randomUUID().toString());
 
     public CredentialService(CredentialMapper credentials, AccountMapper accounts, ActivityMapper audit, TesterAccess tester) {
         this.tester = tester;
@@ -46,9 +46,31 @@ public class CredentialService {
         account.supervisor = supervisor;
         account.activated = false;
         account.active = true;
-        account.passwordHash = unusable;
+        // No account has a usable password before activation, even in a shared demo.
+        account.passwordHash = encoder.encode(UUID.randomUUID().toString());
         credentials.create(account);
         return account;
+    }
+
+    /** Called while admission owns the person row. Never change an existing account or invitation. */
+    @Transactional(propagation=Propagation.MANDATORY)
+    public void prepareElder(Actor actor,long person,String name) {
+        actor.require("desk");
+        long site=actor.siteId();
+        if (credentials.elderExists(site,person)>0) return;
+        // Manual usernames start with a letter. The global unique key also protects concurrent allocations.
+        for (int attempt=0;attempt<5;attempt++) {
+            String username=Integer.toString(100_000_000+random.nextInt(900_000_000));
+            try {
+                create(actor,name,username,"elder",false,person);
+            } catch (DuplicateKeyException collision) {
+                if (credentials.elderExists(site,person)>0) return;
+                continue;
+            }
+            audit.log(actor,"预建长者账号","档案 "+person+" · 本人核验后发码");
+            return;
+        }
+        throw conflict("暂未能分配长者账号，本次入住未办成，请重新提交");
     }
 
     private String digest(String token) {

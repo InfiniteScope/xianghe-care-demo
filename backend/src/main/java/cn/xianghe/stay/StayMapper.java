@@ -20,13 +20,23 @@ public interface StayMapper {
             (SELECT COUNT(*) FROM care_record c WHERE c.site_id=s.site_id AND c.stay_id=s.id
                AND c.happened_at>=CURRENT_DATE) AS today_count,s.moved_out_on,
             IF(#{desk},p.document_no,NULL) AS document_no,IF(#{desk},s.contact_name,NULL) AS contact_name,
-            IF(#{desk},s.contact_phone,NULL) AS contact_phone
+            IF(#{desk},s.contact_phone,NULL) AS contact_phone,
+            CASE WHEN NOT #{desk} OR s.discharged_at IS NOT NULL THEN NULL
+                 WHEN e.id IS NULL THEN 'NONE'
+                 WHEN NOT e.active THEN 'DISABLED'
+                 WHEN e.reset_pending THEN 'RESET'
+                 WHEN e.activated THEN 'ACTIVE'
+                 WHEN i.account_id IS NULL THEN 'UNISSUED'
+                 WHEN i.expires_at > NOW() THEN 'PENDING'
+                 ELSE 'EXPIRED' END AS elder_account_status
         FROM stay s JOIN person p ON p.site_id=s.site_id AND p.id=s.person_id
         JOIN bed b ON b.site_id=s.site_id AND b.id=s.bed_id
         JOIN room r ON r.site_id=b.site_id AND r.id=b.room_id
         JOIN account n ON n.site_id=s.site_id AND n.id=s.nurse_id
         JOIN account a ON a.site_id=s.site_id AND a.id=s.admitted_by
         LEFT JOIN account d ON d.site_id=s.site_id AND d.id=s.discharged_by
+        LEFT JOIN account e ON #{desk} AND e.site_id=s.site_id AND e.person_id=s.active_person AND e.role='elder'
+        LEFT JOIN account_invitation i ON i.site_id=e.site_id AND i.account_id=e.id
         WHERE s.site_id=#{site}
         """;
 

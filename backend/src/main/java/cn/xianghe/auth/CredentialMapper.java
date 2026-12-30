@@ -23,6 +23,9 @@ public interface CredentialMapper {
     @Select("SELECT * FROM account WHERE site_id=#{site} AND username=#{username} FOR UPDATE")
     Account atSite(long site,String username);
 
+    @Select("SELECT COUNT(*) FROM account WHERE site_id=#{site} AND person_id=#{person} AND role='elder'")
+    int elderExists(long site,long person);
+
     @Insert("""
         INSERT INTO account(site_id,username,name,role,supervisor,person_id,password_hash,activated)
         VALUES(#{siteId},#{username},#{name},#{role},#{supervisor},#{personId},#{passwordHash},FALSE)

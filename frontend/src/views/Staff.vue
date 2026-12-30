@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { Plus, RefreshCw, ShieldCheck } from 'lucide-vue-next'
 import { api, toast } from '../api'
 import type { Me, Bed, Care, Stay, Staff, Audit, CareOverview } from '../types'
@@ -88,7 +88,23 @@ async function afterReport(id: number) {
   dialog.value = record ? { record } : null
   if (!record) toast('异议已登记，该条记录的可见范围已变化，请重新查找')
 }
-onMounted(refresh)
+function resumeDirectory() {
+  // 返回名单时核对最新分工。录入弹窗使用自己的保存流程，不能被刷新打断。
+  if (document.hidden || loading.value || dialog.value) return
+  void refresh()
+}
+onMounted(()=>{
+  void refresh()
+  if (nurse && directory) {
+    document.addEventListener('visibilitychange', resumeDirectory)
+    window.addEventListener('focus', resumeDirectory)
+  }
+})
+onUnmounted(()=>{
+  ++requestId
+  document.removeEventListener('visibilitychange', resumeDirectory)
+  window.removeEventListener('focus', resumeDirectory)
+})
 </script>
 
 <template>

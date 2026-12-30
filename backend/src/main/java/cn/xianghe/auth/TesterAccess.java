@@ -20,8 +20,8 @@ public final class TesterAccess {
         this.hash = hash;
         boolean loopback = "127.0.0.1".equals(bind);
         direct = loopback && host.isBlank()
-                && database.matches("jdbc:mysql://127[.]0[.]0[.]1:[0-9]+/xianghe_(v03|test)[?].*");
-        trialDatabase = database.matches("jdbc:mysql://127[.]0[.]0[.]1:[0-9]+/xianghe_trial_v030[?].*");
+                && database.matches("jdbc:mysql://127[.]0[.]0[.]1:[0-9]+/xianghe_(v04|test)[?].*");
+        trialDatabase = database.matches("jdbc:mysql://127[.]0[.]0[.]1:[0-9]+/xianghe_trial_v040[?].*");
         trialHost = loopback && trialDatabase && secureCookie && host.matches("[a-z0-9-]+([.][a-z0-9-]+)+")
                 && !host.equals("127.0.0.1") ? host : "";
     }

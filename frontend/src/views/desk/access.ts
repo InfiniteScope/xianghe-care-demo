@@ -11,7 +11,18 @@ export const scopeNames: Record<Scope | 'NONE', string> = {
 export function statusOf(account: LinkedAccount) {
   if (!account.active) return '已停用'
   if (account.resetPending) return '由管理员重置中'
+  if (account.firstInviteIssued === false) return '待发码'
+  if (account.firstInviteExpired) return '首邀失效'
   return account.activated ? '已激活' : '待激活'
+}
+
+export function accountHint(account: LinkedAccount) {
+  if (!account.active) return '需恢复使用时，请联系院方管理员核验后启用原账号。'
+  if (account.resetPending) return '请本人使用管理员交付的新码，在登录页选择“忘记密码”。补发需联系管理员。'
+  if (account.firstInviteIssued === false) return '尚未发码，暂不能登录。核验本人身份和意愿后可发放激活码。'
+  if (account.firstInviteExpired) return '原邀请已失效，请核验本人身份后重发激活码。'
+  if (!account.activated) return '请本人在登录页选择“首次注册”。完成后点“刷新账号”核对。'
+  return ''
 }
 
 export function usernameIssue(value: string) {

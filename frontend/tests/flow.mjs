@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 const root=fileURLToPath(new URL('../../',import.meta.url))
 const creds=Object.fromEntries(readFileSync(process.env.XH_TEST_USERS || root+'.local/users.properties','utf8').trim().split(/\r?\n/).map(row=>row.split('=')))
-const out=root+'.local/v03/screens/'
+const out=root+'.local/v04/screens/'
 mkdirSync(out,{recursive:true})
 const port=Number(process.env.APP_PORT || 18080)
 if (port!==18080 && port!==18081) throw new Error('仅可在本机专用测试端口执行此用例')

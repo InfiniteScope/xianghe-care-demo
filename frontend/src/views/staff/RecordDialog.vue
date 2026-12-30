@@ -156,7 +156,7 @@ function save() {
         <PencilLine :size="18"/>{{ review ? '院方复核' : record.pending ? '核对更正' : '更正记录' }}
       </button>
       <p v-else-if="record.pending && me.role === 'care'" class="muted">此记录由交接前的护理员录入，请联系本院护理主管复核。</p>
-      <p v-else-if="record.pending" class="muted">仍在原分工下的记录由录入人核对，换岗前的异议请交本院护理主管。</p>
+      <p v-else-if="record.pending" class="muted">在住期间由当前负责的原录入人核对。长者已退住、原录入人已换岗或账号已停用时，请交本院护理主管复核。</p>
       <button v-if="history === undefined" class="link" :disabled="fetching" @click="loadHistory">
         <History :size="17"/>{{ fetching ? '正在读取' : '查看更正历史' }}
       </button>

@@ -122,7 +122,7 @@ onBeforeUnmount(() => {
           <span><Users :size="16"/><b>{{ counts.occupied }}</b> 人在住</span>
           <span class="vacancy"><BedSingle :size="18"/><b>{{ counts.free }}</b> 张空床</span>
         </div>
-        <span v-else-if="loaded" class="muted intro">{{ page === 'people' ? '按姓名查档，选择入住单代查护理' : '按办理日期查找入住和退住记录' }}</span>
+        <span v-else-if="loaded" class="muted intro">{{ page === 'people' ? '选择档案代查护理，点账号状态办理开通与授权' : '按办理日期查找入住和退住记录' }}</span>
       </div>
       <div class="row actions">
         <button class="reload" title="刷新数据" aria-label="刷新数据" :disabled="loading" @click="load">
@@ -142,7 +142,9 @@ onBeforeUnmount(() => {
         <CheckCircle2 :size="21" aria-hidden="true"/>
         <div>
           <strong role="status">{{ recent.name }} 已入住 {{ recent.bed }} 床</strong>
-          <p>可按本人意愿开通自助账号，也可稍后从长者档案办理。</p>
+          <p v-if="recent.elderAccountStatus === 'UNISSUED'">已为长者保留个人账号，尚未发码。可现在核验发码，或稍后在长者档案筛选“待发码”。</p>
+          <p v-else-if="recent.elderAccountStatus === 'NONE'">尚未开户，不影响入住和护理。可稍后在长者档案补办。</p>
+          <p v-else>已沿用原账号，原有状态不变。家属查阅需按本次入住重新授权。</p>
         </div>
       </div>
       <div class="row">
@@ -153,7 +155,8 @@ onBeforeUnmount(() => {
     <div v-if="!loaded && loading" role="status" class="card empty">正在读取院内数据…</div>
     <template v-if="loaded">
       <Rooms v-if="page === 'home'" :key="'rooms-' + lastAdmission" v-model:floor="floor" :beds="beds" @choose="choose" />
-      <Directory v-else :key="'directory-' + lastAdmission" :events="page === 'events'" :people="people" :visits="visits" @select="selected = $event" />
+      <Directory v-else :key="'directory-' + lastAdmission" :events="page === 'events'" :people="people" :visits="visits"
+        @select="selected = $event" @access="openAccess" />
     </template>
     <Register v-if="form" :beds="beds" :nurses="nurses" :people="people" :initial="form" :loading="loading" :load-error="error"
       @close="close" @refresh="load" />

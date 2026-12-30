@@ -108,7 +108,7 @@ public class CareService {
 
     private boolean mayInvestigate(Actor actor, StayMapper.Link stay, CareMapper.Current current) {
         return actor.is("admin") && actor.supervisor()
-                && (stay.nurseId()!=current.authorId() || !current.authorActive());
+                && (stay.dischargedAt()!=null || stay.nurseId()!=current.authorId() || !current.authorActive());
     }
 
     @Transactional

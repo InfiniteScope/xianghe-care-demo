@@ -5,19 +5,32 @@ import org.apache.ibatis.annotations.*;
 
 @Mapper
 public interface AccessMapper {
-    record Linked(long id,String username,String name,boolean active,boolean activated,boolean resetPending,String kinship,String scope) {}
+    record Linked(long id,String username,String name,boolean active,boolean activated,boolean resetPending,
+                  String kinship,String scope,Boolean firstInviteIssued,Boolean firstInviteExpired) {}
     record Grant(long accountId,String name,String kinship,String scope) {}
     record Resident(long stayId,long personId,String name,String kinship,String scope) {}
 
+    // Use the same database clock as the activation check. Resets belong to the administrator.
+    String FIRST_INVITE = """
+        CASE WHEN a.active AND NOT a.activated AND NOT a.reset_pending
+             THEN (i.account_id IS NOT NULL) END AS first_invite_issued,
+        CASE WHEN a.active AND NOT a.activated AND NOT a.reset_pending AND i.account_id IS NOT NULL
+             THEN (i.expires_at <= NOW()) END AS first_invite_expired
+        """;
     @Select("""
-        SELECT id,username,name,active,activated,reset_pending,NULL AS kinship,NULL AS scope
-        FROM account WHERE site_id=#{site} AND person_id=#{person} AND role='elder'
+        SELECT a.id,a.username,a.name,a.active,a.activated,a.reset_pending,NULL AS kinship,NULL AS scope,
+        """ + FIRST_INVITE + """
+        FROM account a
+        LEFT JOIN account_invitation i ON i.site_id=a.site_id AND i.account_id=a.id
+        WHERE a.site_id=#{site} AND a.person_id=#{person} AND a.role='elder'
         """)
     Linked elder(long site,long person);
 
     @Select("""
-        SELECT a.id,a.username,a.name,a.active,a.activated,a.reset_pending,r.kinship,g.scope
+        SELECT a.id,a.username,a.name,a.active,a.activated,a.reset_pending,r.kinship,g.scope,
+        """ + FIRST_INVITE + """
         FROM family_relationship r JOIN account a ON a.site_id=r.site_id AND a.id=r.account_id AND a.role='family'
+        LEFT JOIN account_invitation i ON i.site_id=a.site_id AND i.account_id=a.id
         LEFT JOIN stay_authorization g ON g.site_id=r.site_id AND g.stay_id=#{stay} AND g.recipient=a.id
         WHERE r.site_id=#{site} AND r.person_id=#{person} AND r.active ORDER BY a.id
         """)

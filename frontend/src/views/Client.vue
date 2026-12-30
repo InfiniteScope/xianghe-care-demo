@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { BookHeart, CheckCircle2, ChevronRight, Copy, History, IdCard, LockKeyhole,
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { BookHeart, CheckCircle2, ChevronRight, Copy, HeartHandshake, Leaf, LockKeyhole,
   Phone, RefreshCw, ShieldCheck, Sun, Type, UsersRound } from 'lucide-vue-next'
 import type { Summary as Care, Home, Me, ResidentOption } from '../types'
 import { api, toast } from '../api'
@@ -16,7 +16,8 @@ import WeekSummary from './client/WeekSummary.vue'
 import { dayLabel, localTime, todayInChina, weekday } from './client/dates'
 
 const props = defineProps<{ me: Me; page: string }>()
-const emit = defineEmits<{ navigate: [page: 'calendar' | 'profile'] }>()
+const emit = defineEmits<{ navigate: [page: 'calendar' | 'profile' | 'care-plans'] }>()
+const ResidentPreferences = defineAsyncComponent(() => import('../components/ResidentPreferences.vue'))
 const elder = computed(() => props.me.role === 'elder')
 const home = ref<Home>()
 const stay = computed(() => home.value?.stay)
@@ -294,8 +295,8 @@ async function copyPhone() {
         <WelcomePanel :name="stay.name" :elder="elder" :today="today" :count="recent.length" :profile-only="profileOnly"
                       :latest="recent.length ? localTime(recent[0].happenedAt) : undefined" @contact="panel='contact'"/>
         <div v-if="elder" role="group" class="shortcuts" aria-label="常用操作">
-          <button @click="emit('navigate', 'calendar')"><History/>往日记录<ChevronRight/></button>
-          <button @click="emit('navigate', 'profile')"><IdCard/>入住信息<ChevronRight/></button>
+          <button @click="emit('navigate', 'profile')"><Leaf/>我的喜好<ChevronRight/></button>
+          <button aria-label="选择或续费护理套餐" @click="emit('navigate', 'care-plans')"><HeartHandshake/>护理套餐<ChevronRight/></button>
           <button @click="panel='share'"><ShieldCheck/>家属授权<ChevronRight/></button>
         </div>
       </template>
@@ -311,6 +312,7 @@ async function copyPhone() {
           <h1>{{ elder ? '我的信息' : '亲情关系' }}</h1>
           <button class="btn outline" @click="panel='contact'"><Phone :size="20"/>联系前台</button>
         </div>
+        <ResidentPreferences v-if="elder" :key="stay.id" :stay-id="stay.id" editable :extra="extra"/>
       </template>
       <div v-if="page === 'profile' || profileOnly" class="profile" :class="{ restricted: page === 'calendar' }">
         <ResidentCard :stay="stay" :today="today" :profile-only="profileOnly" @navigate="emit('navigate', $event)"/>

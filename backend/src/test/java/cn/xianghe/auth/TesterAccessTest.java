@@ -20,6 +20,8 @@ class TesterAccessTest {
 
     @Test void requiresOptInAndDirectLocalRequest() {
         assertTrue(gate.permits(request));
+        assertTrue(new TesterAccess(hash, IP, DB.replace("_test","_v04"), "", false).permits(request));
+        assertFalse(new TesterAccess(hash, IP, DB.replace("_test","_v03"), "", false).permits(request));
         assertFalse(new TesterAccess("", IP, DB, "", false).permits(request));
         assertFalse(new TesterAccess(hash, "0.0.0.0", DB, "", false).permits(request));
         assertFalse(new TesterAccess(hash, IP, DB.replace("_test",""), "", false).permits(request));
@@ -34,7 +36,7 @@ class TesterAccessTest {
         assertFalse(gate.permits(request));
     }
 
-    private static final String TRIAL = DB.replace("_test","_trial_v030");
+    private static final String TRIAL = DB.replace("_test","_trial_v040");
     private static final String HOST = "care.example.test";
     @Test void trialRequiresItsOwnDatabaseAndTrustedHttpsProxy() {
         var trial = new TesterAccess(hash, IP, TRIAL, HOST, true);
@@ -50,7 +52,7 @@ class TesterAccessTest {
         assertFalse(new TesterAccess(hash, IP, TRIAL, "", true).permits(request));
         assertFalse(new TesterAccess(hash, IP, TRIAL, "other.example.test", true).permits(request));
         assertFalse(new TesterAccess(hash, IP, DB, HOST, true).permits(request));
-        assertFalse(new TesterAccess(hash, IP, TRIAL.replace("_trial_v030",""), HOST, true).permits(request));
+        assertFalse(new TesterAccess(hash, IP, TRIAL.replace("_trial_v040",""), HOST, true).permits(request));
         assertFalse(new TesterAccess("", IP, TRIAL, HOST, true).permits(request));
         request.setRemoteAddr("192.0.2.5");
         assertFalse(trial.permits(request));

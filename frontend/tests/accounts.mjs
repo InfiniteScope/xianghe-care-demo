@@ -9,12 +9,13 @@ const base='http://127.0.0.1:18080'
 const root=fileURLToPath(new URL('../../',import.meta.url))
 const creds=Object.fromEntries(readFileSync(process.env.XH_TEST_USERS || root+'.local/users.properties','utf8')
   .trim().split(/\r?\n/).map(r=>r.split('=')))
-const output=root+'.local/v03/enrollment/'
+const output=root+'.local/v04/enrollment/'
 mkdirSync(output,{recursive:true})
 const browser=await chromium.launch({channel:process.env.BROWSER||'msedge',headless:true})
 const errors=[]
 const id=String(Date.now())
-const doctor='worker'+id,elder='elder'+id,child='child'+id,doc='SIM-ACC-'+id
+const doctor='worker'+id,child='child'+id,doc='SIM-ACC-'+id
+let elder=''
 const password=randomUUID()
 const btn=(p,name)=>p.getByRole('button',{name,exact:true})
 const field=(p,name)=>p.getByLabel(name,{exact:true})
@@ -26,9 +27,9 @@ async function open(){
   await p.goto(base)
   return p
 }
-async function login(p,user){
+async function login(p,user,pass=creds[user]||password){
   await p.getByPlaceholder('请输入账号').fill(user)
-  await p.getByPlaceholder('请输入密码').fill(creds[user]||password)
+  await p.getByPlaceholder('请输入密码').fill(pass)
   await btn(p,'登录').click()
   await expect(p.locator('nav')).toBeVisible()
 }
@@ -47,20 +48,32 @@ async function sizes(p,key){
     if(width!==320) await p.screenshot({path:output+key+'-'+width+'.png',animations:'disabled'})
   }
 }
-async function activate(p,username){
+async function activate(p,username,reset=false){
   const invite=await p.locator('.receipt code').innerText()
   await btn(p,'我已知晓').click()
   const user=await open()
-  await btn(user,'激活账号 / 忘记密码').click()
+  await btn(user,reset?'忘记密码':'首次注册').click()
   const dialog=user.getByRole('dialog')
-  if(username===doctor) await sizes(user,'activation')
+  const nextPassword=reset?randomUUID():password
+  if(username===doctor) {
+    await dialog.locator('summary').click()
+    await expect(dialog).toContainText(reset?'管理员':'本院前台')
+    await sizes(user,reset?'reset':'activation')
+  }
   await field(dialog,'登录账号').fill(username)
   await field(dialog,'一次性激活码').fill(invite)
-  await field(dialog,'新密码').fill(password)
-  await field(dialog,'确认新密码').fill(password)
-  await btn(dialog,'设置密码并激活').click()
+  await field(dialog,'新密码').fill(nextPassword)
+  if(username===elder){
+    await field(dialog,'确认新密码').fill('mismatch')
+    await btn(dialog,'完成注册并激活').click()
+    await expect(dialog.getByRole('alert')).toContainText('不一致')
+  }
+  await field(dialog,'确认新密码').fill(nextPassword)
+  await btn(dialog,reset?'确认重置密码':'完成注册并激活').click()
   await expect(dialog).toHaveCount(0)
-  await login(user,username)
+  await expect(user.getByPlaceholder('请输入账号')).toHaveValue(username)
+  await expect(user.getByPlaceholder('请输入密码')).toHaveValue('')
+  await login(user,username,nextPassword)
   return user
 }
 const admin=await open(),desk=await open()
@@ -84,7 +97,13 @@ try{
   await btn(admin,'确认下线').click()
   await expect(admin.locator('dialog')).toHaveCount(0)
   assert.equal((await worker.request.get(base+'/api/me')).status(),401)
-  console.log('院方创建员工、一次性激活、本人登录、强制下线通过')
+  await btn(admin,'刷新账号').click()
+  await admin.locator('.manage').click()
+  await btn(admin,'重置口令').click()
+  await btn(admin,'确认重置').click()
+  const restored=await activate(admin,doctor,true)
+  assert.equal((await api(restored,'/me')).role,'desk')
+  console.log('院方创建员工、首次注册、本人登录、强制下线、核验重置和新密码登录通过')
   await desk.getByRole('button',{name:/^2 楼/}).first().click()
   await desk.getByRole('button',{name:/^202-1 床/}).click()
   await desk.getByPlaceholder('请输入模拟姓名').fill('模拟住户')
@@ -94,12 +113,24 @@ try{
   await field(desk,'家属电话').fill('00000000018')
   await field(desk,'责任护理员').selectOption('3')
   await btn(desk,'确认入住').click()
-  await btn(desk,'账号与授权').click()
-  await btn(desk,'开通长者账号').click()
-  await field(desk,'用户名').fill(elder)
+  await btn(desk,'稍后办理').click()
+  await desk.reload()
+  await btn(desk,'长者档案').click()
+  const status=desk.getByRole('combobox',{name:'按长者账号状态筛选'})
+  await status.selectOption('UNISSUED')
+  const account=desk.locator('.resident-row').filter({hasText:doc}).locator('.account-entry')
+  await expect(account).toContainText('待发码')
+  await sizes(desk,'unregistered')
+  await account.click()
+  elder=await desk.locator('.elder .username').innerText()
+  assert.match(elder,/^\d{9}$/)
+  await btn(desk,'发放激活码').click()
   await desk.locator('.verify input').check()
-  await btn(desk,'确认开通').click()
+  await btn(desk,'确认发放').click()
+  await expect(desk.locator('.receipt code')).toBeVisible()
+  assert.equal((await api(desk,'/stays')).find(s=>s.documentNo===doc).elderAccountStatus,'PENDING')
   const resident=await activate(desk,elder)
+  assert.equal((await api(desk,'/stays')).find(s=>s.documentNo===doc).elderAccountStatus,'ACTIVE')
   const stay=(await api(resident,'/home')).stay
   assert.equal(stay.name,'模拟住户')
   assert.equal(stay.shared,false)
@@ -124,7 +155,7 @@ try{
   assert.equal(profile.scope,'PROFILE')
   assert(!profile.records.length && !profile.grants.length)
   await sizes(family,'limited')
-  console.log('可选本人开户、独立家属激活、关联默认无权、基本档案授权通过')
+  console.log('入住预建账号、刷新筛选、稍后发码、确认密码纠错、独立家属激活、默认无权、基本档案授权通过')
   await btn(desk,'设置授权').click()
   await desk.getByRole('radio',{name:'档案和护理摘要'}).check()
   await desk.locator('.verify input').check()
@@ -161,7 +192,7 @@ try{
   await expect(desk.locator('.family')).toHaveCount(1)
   assert.equal((await api(resident,'/home')).grants.length,0)
   assert.deepEqual(errors,[])
-  console.log('授权升级、关联已有账号、两名家属独立撤权与解除关系通过，7 个页面共 28 个布局')
+  console.log('授权升级、关联已有账号、两名家属独立撤权与解除关系通过，9 个页面共 36 个布局')
 }finally{
   try{
     const owned=(await api(desk,'/stays')).find(v=>v.documentNo===doc&&!v.dischargedAt)

@@ -5,10 +5,10 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const port = Number(process.env.APP_PORT || 18080)
-assert([18080,18084].includes(port))
+assert([18080,18086].includes(port))
 const root = fileURLToPath(new URL('../../',import.meta.url))
 const base = 'http://127.0.0.1:'+port
-const output = root+'.local/v03/ui-'+port+'/'
+const output = root+'.local/v04/ui-'+port+'/'
 mkdirSync(output,{recursive:true})
 const password = process.env.XH_TESTER_PASSWORD
 assert(password,'请在本机通过环境变量提供测试入口口令')
@@ -33,14 +33,23 @@ async function logout(){
   await expect(page.getByPlaceholder('请输入账号')).toBeVisible()
   assert.equal((await page.request.get(base+'/api/me')).status(),401)
 }
+let layouts=0
 async function layout(width,height,screen){
   await page.setViewportSize({width,height})
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
   const issues=await page.evaluate(()=>{
-    const nodes = [document.documentElement,...document.querySelectorAll('dialog,header,.test-switch,.option')]
+    const nodes = [document.documentElement,...document.querySelectorAll('dialog,header,.test-switch,.option,nav button')]
+    const nav=document.querySelector('nav')
+    if(nav && innerWidth>=991 && document.querySelector('.frame.client')){
+      const bounds=nav.getBoundingClientRect()
+      const left=[...document.querySelectorAll('header .test-switch,header .brand,header .campus')].map(el=>el.getBoundingClientRect().right)
+      const right=document.querySelector('header .account')?.getBoundingClientRect()
+      if(Math.max(...left)+6>bounds.left || (right && right.left<bounds.right+6))return ['导航重叠']
+    }
     return nodes.filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.className||n.tagName)
   })
   assert.deepEqual(issues,[],screen+' at '+width)
+  layouts++
   if(screen!=='picker') await expect(page.locator('.account .role')).toBeVisible()
   if(screen) await page.screenshot({path:output+screen+'-'+width+'.png',animations:'disabled'})
 }
@@ -96,6 +105,9 @@ try {
     if(username==='family0003') await expect(page.getByText('暂时没有查看权限')).toBeVisible()
     if(['elder','family','desk','care','admin'].includes(username)){
       for(const [w,h] of [[320,568],[390,844],[844,390],[991,720],[1366,820]]) await layout(w,h,username)
+      if(username==='elder'||username==='family'){
+        for(const w of [1024,1290,1291,1430,1431,1440,1704,1920]) await layout(w,950,username)
+      }
       await page.reload()
       await expect(trigger).toBeVisible()
       await expect(page.locator('.account strong')).toHaveText(data.name)
@@ -132,5 +144,5 @@ try {
   }
   await page.request.post(base+'/api/logout',{headers:{'X-Xianghe':'1'},data:{}})
   assert.deepEqual(errors,[])
-  console.log('本机',port,'API 逐人切换',list.length,'个身份，界面切换',targets.length,'个身份、五角色刷新、31 个布局、Esc、注销和普通管理员隔离通过')
+  console.log('本机',port,'API 逐人切换',list.length,'个身份，界面切换',targets.length,'个身份、五角色刷新、',layouts,'个布局、Esc、注销和普通管理员隔离通过')
 } finally { await browser.close() }

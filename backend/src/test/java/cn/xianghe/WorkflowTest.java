@@ -59,7 +59,9 @@ class WorkflowTest {
 
     @AfterEach void removeOwnFixtures() {
         if (!ownsSites) return;
-        for (String table : List.of("account_invitation","staff_assignment","family_relationship","stay_authorization","audit","care_change","care_record","stay_difference","stay","bed","room","account","person")) {
+        for (String table : List.of("care_plan_period","stay_preference","outing","meal_order","meal_menu","account_invitation",
+                "staff_assignment","family_relationship","stay_authorization","audit","care_change","care_record",
+                "stay_difference","stay","bed","room","account","person")) {
             sql.update("DELETE FROM "+table+" WHERE site_id IN (?,?)",site,site+1);
         }
         sql.update("DELETE FROM site WHERE id IN (?,?)",site,site+1);
@@ -82,6 +84,79 @@ class WorkflowTest {
         var res=mvc.perform(request).andReturn().getResponse();
         assertEquals(status,res.getStatus(),path+" "+res.getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
         return json.readTree(res.getContentAsByteArray()).path("data");
+    }
+
+    private Map<String,Object> personalChoices(int revision, String food) {
+        return new HashMap<>(Map.of("revision",revision,"favorites",food,"avoidances","不用香菜",
+                "interests","围棋","habits","请先敲门"));
+    }
+
+    @Test void residentMayChangeOrClearPreferencesButOldVersionsNeverReplaceNewOnes() throws Exception {
+        long stay=checkIn();
+        String path="/preferences/"+stay;
+        var empty=call("elder",path,null,200);
+        assertEquals(0,empty.get("revision").asInt());
+        assertEquals("",empty.get("favorites").asText());
+        var first=call("elder",path,personalChoices(0,"  南瓜粥   "),200);
+        assertEquals("南瓜粥",first.get("favorites").asText());
+        assertEquals(1,first.get("revision").asInt());
+        assertEquals(first,call("care",path,null,200));
+        assertFalse(call("admin","/audit",null,200).toString().contains("请先敲门"));
+        call("elder",path,personalChoices(0,"旧页面"),409);
+        var invalid=personalChoices(1,"清淡");
+        invalid.remove("habits");
+        call("elder",path,invalid,400);
+        call("elder",path,personalChoices(-1,"清淡"),400);
+        call("elder",path,personalChoices(1,"茶".repeat(161)),400);
+        assertEquals(first,call("elder",path,null,200));
+        var changed=call("elder",path,personalChoices(1,"茶".repeat(160)),200);
+        assertEquals(2,changed.get("revision").asInt());
+        var clear=Map.of("revision",2,"favorites","","avoidances","","interests","","habits","");
+        var cleared=call("elder",path,clear,200);
+        assertEquals(3,cleared.get("revision").asInt());
+        for(String key:List.of("favorites","avoidances","interests","habits")) assertEquals("",cleared.get(key).asText());
+        call("elder",path,personalChoices(0,"旧页面"),409);
+        assertEquals(cleared,call("care",path,null,200));
+    }
+
+    @Test void preferenceReadsFollowAssignmentsAndNeverFollowTheBedOrFamilyScope() throws Exception {
+        long stay=checkIn();
+        String path="/preferences/"+stay;
+        var item=personalChoices(0,"新鲜豆浆");
+        var saved=call("elder",path,item,200);
+        call("desk",access(stay,site+6),grant("CARE"),200);
+        call(null,path,null,401);
+        for(String role:List.of("admin","desk","family","care2")) {
+            call(role,path,null,403);
+            call(role,path,item,403);
+        }
+        assertFalse(call("family","/home",null,200).toString().contains("新鲜豆浆"));
+        call("care",path,personalChoices(1,"代改"),403);
+        sql.update("UPDATE account SET role='care' WHERE id=? AND site_id=?",site+8,site+1);
+        call("north",path,null,404);
+        long otherStay=call("desk","/stays",form(other,"SIM-OTHER"),200).asLong();
+        call("elder","/preferences/"+otherStay,null,403);
+        call("elder","/preferences/"+otherStay,item,403);
+        call("admin","/stays/"+stay+"/assign",Map.of("nurseId",site+7),200);
+        call("care",path,null,403);
+        assertEquals(saved,call("care2",path,null,200));
+        call("desk","/stays/"+stay+"/discharge",checkout(),200);
+        call("elder",path,null,409);
+        call("elder",path,personalChoices(1,"误写"),409);
+        assertEquals(0,call("elder","/preferences/"+checkIn(),null,200).get("revision").asInt());
+    }
+
+    @Test void parallelFirstPreferenceEditsOnlySaveOneVersion() throws Exception {
+        String path="/preferences/"+checkIn();
+        var pool=Executors.newFixedThreadPool(2);
+        try {
+            var start=new CyclicBarrier(2);
+            var first=pool.submit(()->racePost("elder",path,personalChoices(0,"热茶"),start));
+            var second=pool.submit(()->racePost("elder",path,personalChoices(0,"小米粥"),start));
+            assertEquals(List.of(200,409),java.util.stream.Stream.of(first.get(15,TimeUnit.SECONDS),
+                    second.get(15,TimeUnit.SECONDS)).sorted().toList());
+            assertEquals(1,call("elder",path,null,200).get("revision").asInt());
+        } finally { pool.shutdownNow(); }
     }
 
     @Test void ordinarySessionsCannotBecomeTesters() throws Exception {
@@ -540,6 +615,56 @@ class WorkflowTest {
         assertEquals("00000000002",rows.get(0).path("contactPhone").asText());
     }
 
+    @Test void dischargeTransfersPendingRequestToLocalSupervisorEvenWithoutReassignment() throws Exception {
+        long stay=checkIn();
+        var original=entry(stay);
+        long id=call("care","/records",original,200).asLong();
+        String path="/records/"+id;
+        var edit=new HashMap<>(original);
+        edit.remove("stayId");
+        edit.put("revision",0);
+        edit.put("reason","退住后核对原记录，确认服务内容");
+        call("elder",path+"/request",Map.of(),200);
+        assertFalse(call("admin","/records",null,200).get(0).get("canReview").asBoolean());
+        assertEquals(0,call("admin","/records/overview",null,200).get("pending").asLong());
+        call("admin",path+"/correct",edit,403);
+
+        call("desk","/stays/"+stay+"/discharge",checkout(),200);
+        var pending=call("admin","/records",null,200).get(0);
+        assertTrue(pending.get("canReview").asBoolean());
+        assertFalse(pending.get("canReport").asBoolean());
+        assertEquals(1,call("admin","/records/overview",null,200).get("pending").asLong());
+        assertEquals(0,call("admin2","/records/overview",null,200).get("pending").asLong());
+        call("care",path+"/correct",edit,403);
+        call("admin2",path+"/correct",edit,403);
+        sql.update("UPDATE account SET role='admin', supervisor=1 WHERE site_id=?",site+1);
+        call("north",path+"/correct",edit,404);
+        assertEquals(0,call("north","/records/overview",null,200).get("pending").asLong());
+        assertTrue(call("admin",path+"/history",null,200).isEmpty());
+        call("admin",path+"/correct",edit,200);
+        assertEquals(0,call("admin","/records/overview",null,200).get("pending").asLong());
+        assertEquals(nurse,call("admin","/records",null,200).get(0).get("authorId").asLong());
+        var before=call("admin",path+"/history",null,200).get(0);
+        assertEquals("长者本人申请核对",before.get("issue").asText());
+        assertEquals(edit.get("reason"),before.get("reason").asText());
+    }
+
+    @Test void postDischargeReportDoesNotRequireDisablingOriginalCaregiver() throws Exception {
+        long stay=checkIn();
+        long id=call("care","/records",entry(stay),200).asLong();
+        String path="/records/"+id;
+        var reason=Map.of("reason","长者来电核对项目");
+        call("admin",path+"/report",reason,403);
+        call("desk","/stays/"+stay+"/discharge",checkout(),200);
+        assertTrue(call("admin","/records",null,200).get(0).get("canReport").asBoolean());
+        assertFalse(call("admin2","/records",null,200).get(0).get("canReport").asBoolean());
+        call("admin2",path+"/report",reason,403);
+        call("elder",path+"/request",Map.of(),403);
+        call("admin",path+"/report",reason,200);
+        call("admin",path+"/report",reason,409);
+        assertTrue(call("admin","/records",null,200).get(0).get("canReview").asBoolean());
+    }
+
     @Test void inactiveAuthorAfterDischargeStillAllowsSupervisorReview() throws Exception {
         long stay=checkIn();
         var original=entry(stay);
@@ -648,12 +773,18 @@ class WorkflowTest {
         call("desk",access(stay,child),grant("CARE"),404);
     }
 
-    @Test void optionalEnrollmentAndMultipleResidents() throws Exception {
+    @Test void legacyEnrollmentAndMultipleResidents() throws Exception {
         long first=checkIn();
         var data=form(other,"SIM-NEW");
         data.put("name","模拟第二人");
         long second=call("desk","/stays",data,200).asLong();
         String path="/stays/"+second;
+        // Reproduce a pre-upgrade in-house record with no login. No invitation was issued.
+        assertEquals(1,sql.update("""
+            DELETE FROM account WHERE site_id=? AND role='elder' AND NOT activated
+              AND person_id=(SELECT person_id FROM stay WHERE site_id=? AND id=?)
+            """,site,site,second));
+        assertEquals("NONE",listedStay("desk",second).path("elderAccountStatus").asText());
         assertFalse(call("desk",path+"/access",null,200).hasNonNull("elder"));
         var body=Map.of("username","newelder"+site,"verified",true);
         call("care",path+"/elder",body,403);
@@ -681,6 +812,129 @@ class WorkflowTest {
         call("family","/home",null,401);
         users.remove("family");
         assertTrue(call("family","/home",null,200).get("stay").isNull());
+    }
+
+    private JsonNode listedStay(String operator,long id) throws Exception {
+        for (var row : call(operator,"/stays",null,200)) {
+            if (row.path("id").asLong()==id) return row;
+        }
+        throw new AssertionError("Missing stay "+id);
+    }
+
+    @Test void deskCanFindDeferredEnrollmentAndDistinguishExpiredFirstInviteFromReset() throws Exception {
+        long id=call("desk","/stays",form(other,"SIM-DEFER"),200).asLong();
+        String path="/stays/"+id;
+        String key="elderAccountStatus";
+        var verified=Map.of("verified",true);
+        var account=Map.of("username","deferred"+site,"verified",true);
+        var row=listedStay("desk",id);
+        assertEquals("UNISSUED",row.path(key).asText());
+        assertFalse(row.path("shared").asBoolean(true));
+        var summary=call("desk",path+"/access",null,200);
+        assertTrue(summary.path("families").isEmpty());
+        var holder=summary.get("elder");
+        assertFalse(holder.path("firstInviteIssued").asBoolean(true));
+        assertFalse(holder.path("activated").asBoolean(true));
+        var username=holder.get("username").asText();
+        assertTrue(username.matches("[1-9][0-9]{8}"));
+        var password=UUID.randomUUID().toString();
+        call(null,"/login",Map.of("username",username,"password",password),401);
+        call(null,"/activate",Map.of("username",username,"code","unissued","password",password),400);
+        call("desk",path+"/elder",account,409);
+        long uid=holder.get("id").asLong();
+        String resend=access(id,uid)+"/invite";
+        call("care",resend,verified,403);
+        call("desk",resend,Map.of("verified",false),400);
+        assertEquals(0,sql.queryForObject("SELECT COUNT(*) FROM account_invitation WHERE site_id=? AND account_id=?",Integer.class,site,uid));
+        call("desk",resend,verified,200);
+        var pending=listedStay("desk",id);
+        assertEquals("PENDING",pending.path(key).asText());
+        for (String field : List.of("username","code","digest","passwordHash","expiresAt","accountId"))
+            assertFalse(pending.has(field));
+        assertFalse(call("desk",path+"/access",null,200).path("elder").path("firstInviteExpired").asBoolean(true));
+        sql.update("UPDATE account_invitation SET expires_at=NOW() WHERE site_id=? AND account_id=?",site,uid);
+        assertEquals("EXPIRED",listedStay("desk",id).path(key).asText());
+        assertTrue(call("desk",path+"/access",null,200).path("elder").path("firstInviteExpired").asBoolean());
+        var ticket=call("desk",resend,verified,200);
+        assertEquals("PENDING",listedStay("desk",id).path(key).asText());
+        call(null,"/activate",Map.of("username",username,"code",ticket.get("code").asText(),"password",password),200);
+        var self=call(null,"/login",Map.of("username",username,"password",password),200);
+        assertEquals(uid,self.path("id").asLong());
+        assertEquals("elder",self.path("role").asText());
+        assertFalse(self.has("personId"));
+        assertEquals(row.path("personId").asLong(),sql.queryForObject(
+                "SELECT person_id FROM account WHERE site_id=? AND id=?",Long.class,site,uid));
+        assertEquals("ACTIVE",listedStay("desk",id).path(key).asText());
+        assertFalse(call("desk",path+"/access",null,200).path("elder").has("firstInviteExpired"));
+        call("admin","/accounts/"+uid+"/invite",Map.of(),200);
+        assertEquals("RESET",listedStay("desk",id).path(key).asText());
+        call("desk",resend,verified,409);
+        call("admin","/accounts/"+uid+"/status",Map.of("active",false),200);
+        assertEquals("DISABLED",listedStay("desk",id).path(key).asText());
+        call("desk",resend,verified,409);
+        call("admin","/accounts/"+uid+"/status",Map.of("active",true),200);
+        assertEquals("RESET",listedStay("desk",id).path(key).asText());
+    }
+
+    @Test void onlyLocalDeskSeesAccountStatusOnCurrentStayEvenForIdenticalNames() throws Exception {
+        long first=checkIn();
+        long namesake=call("desk","/stays",form(other,"SIM-NAMESAKE"),200).asLong();
+        String key="elderAccountStatus";
+        assertEquals("ACTIVE",listedStay("desk",first).path(key).asText());
+        assertEquals("UNISSUED",listedStay("desk",namesake).path(key).asText());
+        assertFalse(listedStay("admin",first).has(key));
+        assertFalse(listedStay("care",first).has(key));
+        assertTrue(call("north","/stays",null,200).isEmpty());
+        call("north","/stays/"+first+"/access",null,404);
+        call("desk","/stays/"+first+"/discharge",checkout(),200);
+        assertFalse(listedStay("desk",first).has(key));
+        long second=checkIn();
+        assertFalse(listedStay("desk",first).has(key));
+        assertEquals("ACTIVE",listedStay("desk",second).path(key).asText());
+        assertEquals(3,call("desk","/stays",null,200).size());
+    }
+
+    @Test void readmissionRetainsExistingElderAndNeverReissuesAnInvitation() throws Exception {
+        var data=form(bed,"SIM-REUSE");
+        long current=call("desk","/stays",data,200).asLong();
+        var original=call("desk","/stays/"+current+"/access",null,200).get("elder");
+        long account=original.get("id").asLong();
+        var adminPath="/accounts/"+account;
+        var password=UUID.randomUUID().toString();
+        var username=original.get("username").asText();
+        String code="";
+        for (String state:List.of("UNISSUED","PENDING","ACTIVE","RESET","DISABLED")) {
+            switch (state) {
+                case "PENDING" -> code=call("desk",access(current,account)+"/invite",Map.of("verified",true),200).get("code").asText();
+                case "ACTIVE" -> call(null,"/activate",Map.of("username",username,"code",code,"password",password),200);
+                case "RESET" -> call("admin",adminPath+"/invite",Map.of(),200);
+                case "DISABLED" -> call("admin",adminPath+"/status",Map.of("active",false),200);
+            }
+            call("desk","/stays/"+current+"/discharge",checkout(),200);
+            current=call("desk","/stays",data,200).asLong();
+            var same=call("desk","/stays/"+current+"/access",null,200).get("elder");
+            assertEquals(account,same.get("id").asLong());
+            assertEquals(username,same.get("username").asText());
+            assertEquals(state,listedStay("desk",current).path("elderAccountStatus").asText());
+            if ("ACTIVE".equals(state)) call(null,"/login",Map.of("username",username,"password",password),200);
+        }
+        assertEquals(1,sql.queryForObject("SELECT COUNT(*) FROM account WHERE site_id=? AND role='elder' AND username=?",Integer.class,site,username));
+    }
+
+    @Test void rollingBackAdmissionRemovesThePrecreatedAccount(@Autowired org.springframework.transaction.PlatformTransactionManager manager)
+            throws Exception {
+        var transaction=manager.getTransaction(new org.springframework.transaction.support.DefaultTransactionDefinition());
+        String query="SELECT COUNT(*) FROM account WHERE site_id=? AND role='elder'";
+        int before=sql.queryForObject(query,Integer.class,site);
+        try {
+            call("desk","/stays",form(bed,"SIM-ROLLBACK"),200);
+            assertEquals(before+1,sql.queryForObject(query,Integer.class,site));
+        } finally {
+            manager.rollback(transaction);
+        }
+        assertEquals(before,sql.queryForObject(query,Integer.class,site));
+        assertEquals(0,sql.queryForObject("SELECT COUNT(*) FROM person WHERE site_id=? AND document_no='SIM-ROLLBACK'",Integer.class,site));
+        assertTrue(call("desk","/stays",null,200).isEmpty());
     }
 
     @Test void changePasswordAndThrottleFailedLogins() throws Exception {
@@ -718,5 +972,520 @@ class WorkflowTest {
         var code=call("admin","/accounts/"+id+"/invite",Map.of(),200).get("code").asText();
         activate("learner",code,200);
         call("admin","/stays/"+stay+"/assign",Map.of("nurseId",id),200);
+    }
+
+    private Map<String,String> lunch() {
+        return Map.of("date",today().plusDays(1).toString(),"slot","LUNCH","first","清蒸鱼","second","冬瓜豆腐");
+    }
+
+    private long publishLunch(String admin) throws Exception {
+        assertTrue(call(admin,"/meals/menu",lunch(),200).isMissingNode());
+        var menus=call(admin,"/meals",null,200).get("menus");
+        assertEquals(1,menus.size());
+        return menus.get(0).get("id").asLong();
+    }
+
+    private Map<String,Object> mealOrder(long stay,long menu,String choice,String previous) {
+        return Map.of("stayId",stay,"menuId",menu,"choice",choice,"previous",previous);
+    }
+
+    @Test void menuPublicationRequiresLocalAdminAndDistinctDishesInSevenDayWindow() throws Exception {
+        call(null,"/meals",null,401);
+        call(null,"/meals/menu",lunch(),401);
+        for (String user:List.of("desk","care","elder","family")) call(user,"/meals/menu",lunch(),403);
+        for (String key:lunch().keySet()) {
+            var bad=new HashMap<>(lunch());
+            bad.remove(key);
+            call("admin","/meals/menu",bad,400);
+        }
+        for (var invalid:List.of(Map.of("date",today().minusDays(1).toString()),
+                Map.of("date",today().plusDays(7).toString()),Map.of("slot","SNACK"),
+                Map.of("first"," "),Map.of("second","清蒸鱼"),
+                Map.of("first","菜".repeat(81)),Map.of("second","菜".repeat(81)))) {
+            var bad=new HashMap<>(lunch());
+            bad.putAll(invalid);
+            call("admin","/meals/menu",bad,400);
+        }
+        assertEquals(0,sql.queryForObject("SELECT COUNT(*) FROM meal_menu WHERE site_id=?",Integer.class,site));
+        long menu=publishLunch("admin");
+        var changed=new HashMap<>(lunch());
+        changed.put("first","番茄鸡蛋");
+        call("admin","/meals/menu",changed,409);
+        var board=call("admin","/meals",null,200);
+        assertEquals(today().toString(),board.get("today").asText());
+        assertTrue(board.hasNonNull("now"));
+        var published=board.get("menus").get(0);
+        assertEquals(menu,published.get("id").asLong());
+        lunch().forEach((key,value)->assertEquals(value,published.get(key).asText()));
+        assertFalse(published.get("closed").asBoolean());
+        changed.put("date",today().plusDays(6).toString());
+        changed.put("slot","DINNER");
+        changed.put("first","菜".repeat(80));
+        call("admin","/meals/menu",changed,200);
+        assertEquals(2,call("desk","/meals",null,200).get("menus").size());
+    }
+
+    @Test void onlyResidentAndAssignedCaregiverShareOrderWhileAdminSeesCountsOnly() throws Exception {
+        long stay=checkIn(),menu=publishLunch("admin");
+        call("desk",access(stay,site+6),grant("CARE"),200);
+        var first=mealOrder(stay,menu,"FIRST","NONE");
+        call(null,"/meals/order",first,401);
+        assertTrue(call("elder","/meals/order",first,200).isMissingNode());
+        for (String user:List.of("elder","care","care2","admin","desk","family")) {
+            var board=call(user,"/meals",null,200);
+            var item=board.get("menus").get(0);
+            assertEquals(menu,item.get("id").asLong());
+            if (user.equals("admin")) {
+                assertEquals(1,item.get("firstCount").asInt());
+                assertEquals(0,item.get("secondCount").asInt());
+            } else {
+                assertFalse(item.has("firstCount") || item.has("secondCount"));
+            }
+            var residents=board.get("residents");
+            var orders=board.get("orders");
+            if (user.equals("elder") || user.equals("care")) {
+                assertEquals(1,residents.size());
+                assertEquals(stay,residents.get(0).get("stayId").asLong());
+                assertEquals("模拟甲",residents.get(0).get("name").asText());
+                assertEquals("202-1",residents.get(0).get("bed").asText());
+                assertEquals(1,orders.size());
+                assertEquals(stay,orders.get(0).get("stayId").asLong());
+                assertEquals(menu,orders.get(0).get("menuId").asLong());
+                assertEquals("FIRST",orders.get(0).get("choice").asText());
+            } else {
+                assertTrue(residents.isArray() && residents.isEmpty());
+                assertTrue(orders.isArray() && orders.isEmpty());
+                call(user,"/meals/order",mealOrder(stay,menu,"CANCEL","FIRST"),403);
+            }
+        }
+        call("care","/meals/order",mealOrder(stay,menu,"FIRST","FIRST"),409);
+        call("care","/meals/order",mealOrder(stay,menu,"SECOND","FIRST"),200);
+        call("elder","/meals/order",mealOrder(stay,menu,"CANCEL","FIRST"),409);
+        var counts=call("admin","/meals",null,200).get("menus").get(0);
+        assertEquals(0,counts.get("firstCount").asInt());
+        assertEquals(1,counts.get("secondCount").asInt());
+        call("elder","/meals/order",mealOrder(stay,menu,"CANCEL","SECOND"),200);
+        call("care","/meals/order",mealOrder(stay,menu,"CANCEL","SECOND"),409);
+        assertEquals(0,sql.queryForObject("SELECT COUNT(*) FROM meal_order WHERE site_id=?",Integer.class,site));
+    }
+
+    @Test void malformedOrExpiredMealOrdersLeaveNoSelection() throws Exception {
+        long stay=checkIn(),menu=publishLunch("admin");
+        var order=mealOrder(stay,menu,"FIRST","NONE");
+        for (String key:order.keySet()) {
+            var bad=new HashMap<>(order);
+            bad.remove(key);
+            call("elder","/meals/order",bad,400);
+        }
+        call("care","/meals/order",mealOrder(stay,menu,"THIRD","NONE"),400);
+        call("elder","/meals/order",mealOrder(stay,menu,"FIRST","CANCEL"),400);
+        sql.update("UPDATE meal_menu SET meal_date=? WHERE site_id=? AND id=?",today().minusDays(1),site,menu);
+        assertTrue(call("elder","/meals",null,200).get("menus").isEmpty());
+        call("elder","/meals/order",order,400);
+        assertEquals(0,sql.queryForObject("SELECT COUNT(*) FROM meal_order WHERE site_id=?",Integer.class,site));
+    }
+
+    @Test void identicalMealsAtTwoSitesNeverShareOrdersOrCounts() throws Exception {
+        sql.update("UPDATE account SET site_id=? WHERE id=? AND site_id=?",site+1,site+9,site);
+        sql.update("UPDATE account SET role='care' WHERE id=? AND site_id=?",site+8,site+1);
+        long stay=checkIn(),local=publishLunch("admin"),remote=publishLunch("admin2");
+        assertNotEquals(local,remote);
+        call("elder","/meals/order",mealOrder(stay,remote,"FIRST","NONE"),404);
+        call("north","/meals/order",mealOrder(stay,remote,"FIRST","NONE"),404);
+        call("care","/meals/order",mealOrder(stay,local,"SECOND","NONE"),200);
+        assertEquals(1,call("admin","/meals",null,200).get("menus").get(0).get("secondCount").asInt());
+        var otherMenu=call("admin2","/meals",null,200).get("menus").get(0);
+        assertEquals(0,otherMenu.get("firstCount").asInt()+otherMenu.get("secondCount").asInt());
+        assertTrue(call("north","/meals",null,200).get("residents").isEmpty());
+    }
+
+    @Test void mealAccessFollowsAssignmentAndNeverCarriesAcrossReadmission() throws Exception {
+        long stay=checkIn(),menu=publishLunch("admin");
+        call("care","/meals/order",mealOrder(stay,menu,"FIRST","NONE"),200);
+        call("admin","/stays/"+stay+"/assign",Map.of("nurseId",site+7),200);
+        assertTrue(call("care","/meals",null,200).get("orders").isEmpty());
+        var change=mealOrder(stay,menu,"SECOND","FIRST");
+        call("care","/meals/order",change,403);
+        call("care2","/meals/order",change,200);
+        call("desk","/stays/"+stay+"/discharge",checkout(),200);
+        call("elder","/meals/order",mealOrder(stay,menu,"CANCEL","SECOND"),409);
+        assertTrue(call("care2","/meals",null,200).get("residents").isEmpty());
+        assertEquals(0,call("admin","/meals",null,200).get("menus").get(0).get("secondCount").asInt());
+        long current=checkIn();
+        var board=call("elder","/meals",null,200);
+        assertEquals(current,board.get("residents").get(0).get("stayId").asLong());
+        assertTrue(board.get("orders").isEmpty());
+        call("elder","/meals/order",mealOrder(current,menu,"FIRST","NONE"),200);
+        assertEquals("SECOND",sql.queryForObject("SELECT choice FROM meal_order WHERE site_id=? AND stay_id=? AND menu_id=?",
+                String.class,site,stay,menu));
+    }
+
+    private int racePost(String user,String path,Map<String,Object> input,CyclicBarrier barrier) throws Exception {
+        var request=post("/api"+path).header("X-Xianghe","1").contentType("application/json")
+                .content(json.writeValueAsBytes(input)).session(login(user));
+        barrier.await(10,TimeUnit.SECONDS);
+        return mvc.perform(request).andReturn().getResponse().getStatus();
+    }
+
+    @Test void competingResidentAndCaregiverCannotOverwriteEachOthersMeal() throws Exception {
+        long stay=checkIn(),menu=publishLunch("admin");
+        var pool=Executors.newFixedThreadPool(2);
+        try {
+            var barrier=new CyclicBarrier(2);
+            var resident=pool.submit(()->racePost("elder","/meals/order",mealOrder(stay,menu,"FIRST","NONE"),barrier));
+            var helper=pool.submit(()->racePost("care","/meals/order",mealOrder(stay,menu,"SECOND","NONE"),barrier));
+            int left=resident.get(15,TimeUnit.SECONDS),right=helper.get(15,TimeUnit.SECONDS);
+            assertEquals(Set.of(200,409),new HashSet<>(List.of(left,right)));
+            var result=sql.queryForMap("SELECT choice,updated_by FROM meal_order WHERE site_id=? AND stay_id=? AND menu_id=?",
+                    site,stay,menu);
+            assertEquals(left==200?"FIRST":"SECOND",result.get("choice"));
+            assertEquals(left==200?site+5:nurse,((Number)result.get("updated_by")).longValue());
+        } finally { pool.shutdownNow(); }
+    }
+
+    private Map<String,Object> planOrder(long stay, String code, String action, long previous) {
+        return Map.of("stayId",stay,"code",code,"action",action,"previousId",previous,
+                "requestId",UUID.randomUUID().toString());
+    }
+
+    private JsonNode ownPeriods() throws Exception {
+        return call("elder","/care-plans",null,200).get("residents").get(0).get("periods");
+    }
+
+    @Test void carePlanConfirmationPersistsPriceOnceAndRenewalStartsAfterCurrentPeriod() throws Exception {
+        long stay=checkIn();
+        var board=call("elder","/care-plans",null,200);
+        var firstDay=LocalDate.parse(board.get("today").asText());
+        assertEquals(3,board.get("plans").size());
+        assertTrue(board.get("residents").get(0).get("periods").isEmpty());
+        var order=planOrder(stay,"DAILY","START",0);
+        assertTrue(call("elder","/care-plans",order,200).isMissingNode());
+        call("elder","/care-plans",order,200);
+        var current=ownPeriods().get(0);
+        long id=current.get("id").asLong();
+        assertEquals("起居关怀",current.get("name").asText());
+        assertEquals(19800,current.get("priceFen").asInt());
+        assertEquals(firstDay.toString(),current.get("startOn").asText());
+        assertEquals(firstDay.plusDays(29).toString(),current.get("endOn").asText());
+        assertFalse(current.has("requestId"));
+
+        var altered=new HashMap<>(order);
+        altered.put("code","COMPANY");
+        call("elder","/care-plans",altered,409);
+        call("elder","/care-plans",planOrder(stay,"DAILY","START",0),409);
+        call("elder","/care-plans",planOrder(stay,"COMPANY","RENEW",id),409);
+        call("elder","/care-plans",planOrder(stay,"DAILY","SWITCH",id),409);
+        var renew=planOrder(stay,"DAILY","RENEW",id);
+        call("elder","/care-plans",renew,200);
+        call("elder","/care-plans",renew,200);
+        call("elder","/care-plans",order,200);
+        var periods=ownPeriods();
+        assertEquals(2,periods.size());
+        assertEquals(current,periods.get(1));
+        var next=periods.get(0);
+        assertEquals("RENEW",next.get("action").asText());
+        assertEquals(firstDay.plusDays(30).toString(),next.get("startOn").asText());
+        assertEquals(firstDay.plusDays(59).toString(),next.get("endOn").asText());
+        call("elder","/care-plans",planOrder(stay,"COMFORT","SWITCH",next.get("id").asLong()),409);
+        assertEquals(2,sql.queryForObject("SELECT COUNT(*) FROM audit WHERE site_id=? AND action LIKE '%护理套餐'",Integer.class,site));
+        assertEquals(2,ownPeriods().size());
+    }
+
+    @Test void carePlanSwitchKeepsLastDayAndExpiredPlanRestartsFromToday() throws Exception {
+        long stay=checkIn();
+        call("elder","/care-plans",planOrder(stay,"COMPANY","START",0),200);
+        long first=ownPeriods().get(0).get("id").asLong();
+        sql.update("UPDATE care_plan_period SET start_on=CURRENT_DATE-INTERVAL 29 DAY,end_on=CURRENT_DATE WHERE site_id=? AND id=?",site,first);
+        call("elder","/care-plans",planOrder(stay,"COMFORT","START",first),409);
+        call("elder","/care-plans",planOrder(stay,"COMFORT","SWITCH",first),200);
+        var periods=ownPeriods();
+        var next=periods.get(0);
+        assertEquals(49800,next.get("priceFen").asInt());
+        assertEquals("SWITCH",next.get("action").asText());
+        assertEquals(today().plusDays(1).toString(),next.get("startOn").asText());
+        assertEquals("COMPANY",periods.get(1).get("code").asText());
+        assertEquals(today().toString(),periods.get(1).get("endOn").asText());
+        sql.update("UPDATE care_plan_period SET start_on=start_on-INTERVAL 35 DAY,end_on=end_on-INTERVAL 35 DAY WHERE site_id=?",site);
+        long last=next.get("id").asLong();
+        call("elder","/care-plans",planOrder(stay,"COMFORT","RENEW",last),409);
+        call("elder","/care-plans",planOrder(stay,"COMFORT","START",last),200);
+        assertEquals(today().toString(),ownPeriods().get(0).get("startOn").asText());
+    }
+
+    @Test void carePlansRejectMissingFieldsUnknownPlansAndClientPricesOrDates() throws Exception {
+        long stay=checkIn();
+        var order=planOrder(stay,"DAILY","START",0);
+        for (String field:order.keySet()) {
+            var missing=new HashMap<>(order);
+            missing.remove(field);
+            call("elder","/care-plans",missing,400);
+        }
+        for (var change:Map.<String,Object>of("code","X".repeat(25),"action","CANCEL","requestId","bad",
+                "previousId",-1,"stayId",0,"priceFen",1,"startOn",today().minusDays(1).toString()).entrySet()) {
+            var bad=new HashMap<>(order);
+            bad.put(change.getKey(),change.getValue());
+            call("elder","/care-plans",bad,400);
+        }
+        call("elder","/care-plans",planOrder(stay,"OTHER","START",0),400);
+        var confirmed=new HashMap<>(order);
+        confirmed.put("expectedToday",today().minusDays(1).toString());
+        call("elder","/care-plans",confirmed,409);
+        assertTrue(ownPeriods().isEmpty());
+        confirmed.put("expectedToday",today().toString());
+        call("elder","/care-plans",confirmed,200);
+    }
+
+    @Test void carePlanPermissionsRespectSitePersonAndCurrentAssignment() throws Exception {
+        long stay=checkIn(),sameName=call("desk","/stays",form(other,"SIM-B"),200).asLong();
+        var order=planOrder(stay,"DAILY","START",0);
+        call(null,"/care-plans",null,401);
+        call(null,"/care-plans",order,401);
+        for (String user:List.of("desk","family")) call(user,"/care-plans",null,403);
+        for (String user:List.of("care","admin","desk","family")) call(user,"/care-plans",order,403);
+        call("elder","/care-plans",planOrder(sameName,"DAILY","START",0),403);
+        assertTrue(ownPeriods().isEmpty());
+        call("elder","/care-plans",order,200);
+        assertEquals(1,call("elder","/care-plans",null,200).get("residents").size());
+        var admin=call("admin","/care-plans",null,200).get("residents");
+        assertEquals(2,admin.size());
+        assertEquals(19800,admin.get(0).get("periods").get(0).get("priceFen").asInt());
+        assertTrue(admin.get(1).get("periods").isEmpty());
+        assertTrue(call("care2","/care-plans",null,200).get("residents").isEmpty());
+        call("admin","/stays/"+stay+"/assign",Map.of("nurseId",site+7),200);
+        assertEquals(sameName,call("care","/care-plans",null,200).get("residents").get(0).get("stayId").asLong());
+        var assigned=call("care2","/care-plans",null,200).get("residents").get(0).get("periods").get(0);
+        assertEquals("DAILY",assigned.get("code").asText());
+        assertFalse(assigned.has("priceFen"));
+
+        sql.update("UPDATE account SET site_id=? WHERE id=? AND site_id=?",site+1,site+9,site);
+        assertTrue(call("admin2","/care-plans",null,200).get("residents").isEmpty());
+        sql.update("INSERT INTO person(site_id,name,age,gender,level,document_no) VALUES(?,'模拟甲',77,'女','自理','SIM-A')",site+1);
+        sql.update("""
+            UPDATE account a JOIN person p ON p.site_id=a.site_id AND p.document_no='SIM-A'
+            SET a.role='elder',a.person_id=p.id WHERE a.site_id=? AND a.id=?
+            """,site+1,site+8);
+        call("north","/care-plans",order,404);
+    }
+
+    @Test void carePlansEndAtCheckoutAndNeverCarryAcrossReadmission() throws Exception {
+        long stay=checkIn();
+        var order=planOrder(stay,"DAILY","START",0);
+        call("elder","/care-plans",order,200);
+        long latest=ownPeriods().get(0).get("id").asLong();
+        call("desk","/stays/"+stay+"/discharge",checkout(),200);
+        assertTrue(call("elder","/care-plans",null,200).get("residents").isEmpty());
+        call("elder","/care-plans",order,409);
+        call("elder","/care-plans",planOrder(stay,"DAILY","RENEW",latest),409);
+        long current=checkIn();
+        assertTrue(ownPeriods().isEmpty());
+        var replay=new HashMap<>(order);
+        replay.put("stayId",current);
+        call("elder","/care-plans",replay,409);
+        call("elder","/care-plans",planOrder(current,"DAILY","START",0),200);
+        assertEquals(1,ownPeriods().size());
+        assertEquals(2,sql.queryForObject("SELECT COUNT(*) FROM care_plan_period WHERE site_id=?",Integer.class,site));
+    }
+
+    @Test void concurrentCarePlanConfirmationAddsOnlyOnePeriodPerStep() throws Exception {
+        long stay=checkIn();
+        var pool=Executors.newFixedThreadPool(2);
+        try {
+            var order=planOrder(stay,"DAILY","START",0);
+            var start=new CyclicBarrier(2);
+            var first=pool.submit(()->racePost("elder","/care-plans",order,start));
+            var duplicate=pool.submit(()->racePost("elder","/care-plans",order,start));
+            assertEquals(200,first.get(15,TimeUnit.SECONDS));
+            assertEquals(200,duplicate.get(15,TimeUnit.SECONDS));
+            assertEquals(1,ownPeriods().size());
+            long id=ownPeriods().get(0).get("id").asLong();
+            var confirm=new CyclicBarrier(2);
+            var renew=pool.submit(()->racePost("elder","/care-plans",planOrder(stay,"DAILY","RENEW",id),confirm));
+            var change=pool.submit(()->racePost("elder","/care-plans",planOrder(stay,"COMPANY","SWITCH",id),confirm));
+            assertEquals(Set.of(200,409),new HashSet<>(List.of(renew.get(15,TimeUnit.SECONDS),change.get(15,TimeUnit.SECONDS))));
+            assertEquals(2,ownPeriods().size());
+            assertEquals(2,sql.queryForObject("SELECT COUNT(*) FROM audit WHERE site_id=? AND action LIKE '%护理套餐'",Integer.class,site));
+        } finally { pool.shutdownNow(); }
+    }
+
+    private Map<String,Object> outing(long stay) {
+        var planned=today().plusDays(1).atTime(9,30);
+        return Map.of("stayId",stay,"plannedAt",planned.toString(),"expectedAt",planned.plusHours(2).toString(),
+                "reason","公园散步","companion","独自");
+    }
+
+    private JsonNode latestOuting(String user) throws Exception {
+        return call(user,"/outings",null,200).get("outings").get(0);
+    }
+
+    private String outingAction(long id) { return "/outings/"+id+"/action"; }
+
+    @Test void approvalIsNotDepartureAndEvenLateReturnKeepsTheBed() throws Exception {
+        long stay=checkIn();
+        assertTrue(call("elder","/outings",outing(stay),200).isMissingNode());
+        var pending=latestOuting("desk");
+        long id=pending.get("id").asLong();
+        String path=outingAction(id);
+        assertEquals("PENDING",pending.get("state").asText());
+        assertEquals("模拟甲",pending.get("name").asText());
+        assertEquals("202-1",pending.get("bed").asText());
+        assertEquals("独自",pending.get("companion").asText());
+        assertFalse(pending.has("leftAt") || pending.has("returnedAt") || pending.has("note"));
+        call("desk",path,Map.of("action","LEAVE"),409);
+        call("desk",path,Map.of("action","APPROVE"),403);
+        assertTrue(call("admin",path,Map.of("action","APPROVE"),200).isMissingNode());
+        var approved=latestOuting("care");
+        assertEquals("APPROVED",approved.get("state").asText());
+        assertFalse(call("desk","/beds",null,200).get(0).get("away").asBoolean());
+        assertFalse(approved.has("leftAt"));
+        call("admin",path,Map.of("action","APPROVE"),409);
+        call("care","/outings",outing(stay),409);
+        call("admin",path,Map.of("action","LEAVE"),403);
+        call("desk",path,Map.of("action","RETURN"),409);
+        call("desk",path,Map.of("action","LEAVE"),200);
+        var away=latestOuting("elder");
+        assertEquals("AWAY",away.get("state").asText());
+        assertTrue(call("desk","/beds",null,200).get(0).get("away").asBoolean());
+        assertTrue(away.hasNonNull("leftAt"));
+        assertFalse(away.has("returnedAt"));
+        assertEquals(stay,call("desk","/beds",null,200).get(0).get("stayId").asLong());
+        call("desk","/stays",form(bed,"SIM-B"),409);
+        call("elder",path,Map.of("action","CANCEL"),409);
+        call("desk",path,Map.of("action","LEAVE"),409);
+        call("desk","/outings",outing(stay),409);
+        // 只移动本用例的虚构时间，模拟超出预计返院时间后实际返回。
+        sql.update("""
+            UPDATE outing SET planned_at=NOW()-INTERVAL 3 HOUR,expected_at=NOW()-INTERVAL 1 HOUR,
+                   left_at=NOW()-INTERVAL 2 HOUR WHERE site_id=? AND id=?
+            """,site,id);
+        call("care",path,Map.of("action","RETURN"),403);
+        call("desk",path,Map.of("action","RETURN"),200);
+        call("desk",path,Map.of("action","RETURN"),409);
+        var returned=latestOuting("admin");
+        assertEquals("RETURNED",returned.get("state").asText());
+        assertFalse(call("desk","/beds",null,200).get(0).get("away").asBoolean());
+        assertTrue(LocalDateTime.parse(returned.get("returnedAt").asText())
+                .isAfter(LocalDateTime.parse(returned.get("expectedAt").asText())));
+        assertEquals(1,sql.queryForObject("""
+            SELECT COUNT(*) FROM outing WHERE site_id=? AND id=? AND requested_by=? AND reviewed_by=?
+              AND left_by=? AND returned_by=? AND open_stay IS NULL
+            """,Integer.class,site,id,site+5,site+4,site+1,site+1));
+        call("care","/outings",outing(stay),200);
+        assertEquals(2,call("elder","/outings",null,200).get("outings").size());
+    }
+
+    @Test void outingFieldsAndRejectionReasonAreValidatedBeforeSaving() throws Exception {
+        long stay=checkIn();
+        var input=outing(stay);
+        for (String key:input.keySet()) {
+            var bad=new HashMap<>(input);
+            bad.remove(key);
+            call("desk","/outings",bad,400);
+        }
+        for (var invalid:List.of(Map.of("reason"," "),Map.of("companion"," "),
+                Map.of("reason","长".repeat(121)),Map.of("companion","人".repeat(41)),
+                Map.of("plannedAt",today().minusDays(1).atStartOfDay().toString()),
+                Map.of("expectedAt",input.get("plannedAt")),Map.of("state","APPROVED"))) {
+            var bad=new HashMap<>(input);
+            bad.putAll(invalid);
+            call("desk","/outings",bad,400);
+        }
+        assertTrue(call("desk","/outings",null,200).get("outings").isEmpty());
+        call("desk","/outings",input,200);
+        String path=outingAction(latestOuting("admin").get("id").asLong());
+        call("admin",path,Map.of("action","UNKNOWN"),400);
+        call("admin",path,Map.of("action","REJECT"),400);
+        call("admin",path,Map.of("action","REJECT","note","  "),400);
+        call("admin",path,Map.of("action","REJECT","note","字".repeat(201)),400);
+        assertEquals("PENDING",latestOuting("elder").get("state").asText());
+        call("admin",path,Map.of("action","REJECT","note"," 请补充接送安排 "),200);
+        var rejected=latestOuting("elder");
+        assertEquals("REJECTED",rejected.get("state").asText());
+        assertEquals("请补充接送安排",rejected.get("note").asText());
+        call("admin",path,Map.of("action","APPROVE"),409);
+        call("elder","/outings",input,200);
+    }
+
+    @Test void outingPermissionsRespectSiteIdentityAndCurrentNurse() throws Exception {
+        long stay=checkIn();
+        call("desk",access(stay,site+6),grant("CARE"),200);
+        call(null,"/outings",null,401);
+        call("family","/outings",null,403);
+        for (String user:List.of("family","care2","admin")) call(user,"/outings",outing(stay),403);
+        call("north","/outings",outing(stay),404);
+        var another=form(other,"SIM-B");
+        another.put("nurseId",site+7);
+        long second=call("desk","/stays",another,200).asLong();
+        call("elder","/outings",outing(second),403);
+        call("care","/outings",outing(stay),200);
+        String path=outingAction(latestOuting("elder").get("id").asLong());
+        call("north",path,Map.of("action","CANCEL"),404);
+        call("family",path,Map.of("action","CANCEL"),403);
+        call("admin",path,Map.of("action","CANCEL"),403);
+        call("care2",path,Map.of("action","CANCEL"),403);
+        var board=call("elder","/outings",null,200);
+        assertTrue(board.hasNonNull("now"));
+        assertEquals(1,board.get("residents").size());
+        assertEquals(stay,board.get("residents").get(0).get("stayId").asLong());
+        assertEquals(2,call("admin","/outings",null,200).get("residents").size());
+        assertTrue(call("north","/outings",null,200).get("outings").isEmpty());
+        assertTrue(call("care2","/outings",null,200).get("outings").isEmpty());
+        call("admin","/stays/"+stay+"/assign",Map.of("nurseId",site+7),200);
+        assertTrue(call("care","/outings",null,200).get("outings").isEmpty());
+        call("care",path,Map.of("action","CANCEL"),403);
+        call("care2",path,Map.of("action","CANCEL"),200);
+        assertEquals("CANCELLED",latestOuting("elder").get("state").asText());
+    }
+
+    @Test void expiredRequestMayBeRejectedButCannotBeApprovedFromAStalePage() throws Exception {
+        long stay=checkIn();
+        call("elder","/outings",outing(stay),200);
+        long id=latestOuting("admin").get("id").asLong();
+        sql.update("""
+            UPDATE outing SET planned_at=NOW()-INTERVAL 2 HOUR,expected_at=NOW()-INTERVAL 1 HOUR
+            WHERE site_id=? AND id=?
+            """,site,id);
+        call("admin",outingAction(id),Map.of("action","APPROVE"),409);
+        assertEquals("PENDING",latestOuting("elder").get("state").asText());
+        call("admin",outingAction(id),Map.of("action","REJECT","note","预计返院时间已过，请重新申请"),200);
+        assertEquals("REJECTED",latestOuting("desk").get("state").asText());
+    }
+
+    @Test void expiredApprovalCannotStartAndHistoryDoesNotPassToNewStay() throws Exception {
+        long stay=checkIn();
+        call("elder","/outings",outing(stay),200);
+        long id=latestOuting("desk").get("id").asLong();
+        String path=outingAction(id);
+        call("admin",path,Map.of("action","APPROVE"),200);
+        sql.update("""
+            UPDATE outing SET planned_at=NOW()-INTERVAL 2 HOUR,expected_at=NOW()-INTERVAL 1 HOUR
+            WHERE site_id=? AND id=?
+            """,site,id);
+        call("desk",path,Map.of("action","LEAVE"),409);
+        assertFalse(latestOuting("elder").has("leftAt"));
+        call("elder",path,Map.of("action","CANCEL"),200);
+        call("desk","/outings",outing(stay),200);
+        long pending=latestOuting("desk").get("id").asLong();
+        call("desk","/stays/"+stay+"/discharge",checkout(),200);
+        call("admin",outingAction(pending),Map.of("action","APPROVE"),409);
+        call("desk","/outings",outing(stay),409);
+        assertTrue(call("admin","/outings",null,200).get("outings").isEmpty());
+        long current=checkIn();
+        assertTrue(call("elder","/outings",null,200).get("outings").isEmpty());
+        call("elder","/outings",outing(current),200);
+        assertEquals(current,latestOuting("elder").get("stayId").asLong());
+        assertEquals(2,sql.queryForObject("SELECT COUNT(*) FROM outing WHERE site_id=? AND stay_id=?",Integer.class,site,stay));
+    }
+
+    @Test void simultaneousOutingRequestsCreateOnlyOneOpenApplication() throws Exception {
+        long stay=checkIn();
+        var pool=Executors.newFixedThreadPool(2);
+        try {
+            var barrier=new CyclicBarrier(2);
+            var resident=pool.submit(()->racePost("elder","/outings",outing(stay),barrier));
+            var nurse=pool.submit(()->racePost("care","/outings",outing(stay),barrier));
+            assertEquals(Set.of(200,409),new HashSet<>(List.of(resident.get(15,TimeUnit.SECONDS),nurse.get(15,TimeUnit.SECONDS))));
+            assertEquals(1,sql.queryForObject("SELECT COUNT(*) FROM outing WHERE site_id=? AND open_stay=?",Integer.class,site,stay));
+            assertEquals(1,sql.queryForObject("SELECT COUNT(*) FROM audit WHERE site_id=? AND action='申请外出'",Integer.class,site));
+        } finally { pool.shutdownNow(); }
     }
 }

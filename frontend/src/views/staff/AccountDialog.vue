@@ -160,7 +160,7 @@ async function submit() {
         </label>
         <div class="field" v-if="role === 'admin'">
           <label class="row"><input type="checkbox" v-model="supervisor">授予护理主管权限</label>
-          <small class="muted">主管可核实原护理员已离岗或调岗的记录异议，含已退住个案。</small>
+          <small class="muted">长者已退住，或原护理员已调岗、停用时，由本院护理主管核实记录异议。</small>
         </div>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <div class="actions">

@@ -1,16 +1,25 @@
 <script setup lang="ts">
-import { defineAsyncComponent, ref } from 'vue'
+import { defineAsyncComponent, nextTick, ref } from 'vue'
 import { ArrowRight, Eye, EyeOff, KeyRound, UserRound, ShieldCheck, LoaderCircle } from 'lucide-vue-next'
 import type { Me } from '../types'
 import { api,toast } from '../api'
 const PasswordDialog = defineAsyncComponent(()=>import('./PasswordDialog.vue'))
-const activating=ref(false)
+const action=ref<'register'|'reset'>()
+const passwordInput=ref<HTMLInputElement>()
+function start(mode:'register'|'reset'){
+  if (pending.value) return
+  show.value=false
+  error.value=''
+  password.value=''
+  action.value=mode
+}
 function activated(name:string){
   username.value=name
   error.value=''
   password.value=''
-  activating.value=false
-  toast('激活成功，请使用新密码登录')
+  toast(action.value==='reset'?'密码已重置，请使用新密码登录':'注册完成，请使用新密码登录')
+  action.value=undefined
+  nextTick(()=>passwordInput.value?.focus())
 }
 const emit = defineEmits<{ login:[user:Me] }>()
 const username = ref('')
@@ -44,18 +53,19 @@ async function submit() {
         <h1 id="welcome">欢迎回家</h1>
         <p>长者、家属与工作人员请使用各自的账号</p>
       </div>
-      <label class="field" for="username">账号
+      <div class="field">
+        <div class="split"><label for="username">账号</label><button type="button" class="link activate" :disabled="pending" aria-haspopup="dialog" @click="start('register')">首次注册</button></div>
         <span class="control">
           <UserRound :size="21" aria-hidden="true"/>
           <input id="username" name="username" v-model.trim="username" autocomplete="username"
             autocapitalize="none" :spellcheck="false" placeholder="请输入账号" maxlength="40" required/>
         </span>
-      </label>
+      </div>
       <div class="field">
-        <div class="split"><label for="password">密码</label><button type="button" class="link activate" @click="activating=true">激活账号 / 忘记密码</button></div>
+        <div class="split"><label for="password">密码</label><button type="button" class="link activate" :disabled="pending" aria-haspopup="dialog" @click="start('reset')">忘记密码</button></div>
         <span class="control">
           <KeyRound :size="21" aria-hidden="true"/>
-          <input id="password" name="password" v-model="password" :type="show?'text':'password'"
+          <input id="password" ref="passwordInput" name="password" v-model="password" :type="show?'text':'password'"
             placeholder="请输入密码" autocomplete="current-password" required maxlength="64"/>
           <button class="show" type="button" :aria-label="show?'隐藏密码':'显示密码'" :aria-pressed="show" @click="show=!show">
             <EyeOff v-if="show" :size="21"/><Eye v-else :size="21"/>
@@ -70,10 +80,11 @@ async function submit() {
       <div class="caption row"><ShieldCheck :size="16"/>实训演示环境，请仅使用模拟资料</div>
     </form>
   </main>
-  <PasswordDialog v-if="activating" :username="username" @close="activating=false" @done="activated"/>
+  <PasswordDialog v-if="action" :reset="action==='reset'" :username="username" @close="action=undefined" @done="activated"/>
 </template>
 <style scoped>
-.activate{font-size:14px;min-height:24px}
+.activate{font-size:15px;min-height:40px;margin:-8px 0;padding-inline:6px}
+.activate:hover{text-decoration:underline;text-underline-offset:.25em}
 .entry{
   isolation:isolate;min-height:100vh;min-height:100dvh;position:relative;display:grid;
   grid-template-columns:minmax(0,1fr);place-items:center;padding:32px;

@@ -26,9 +26,12 @@ public class StayService {
     private final BedService beds;
     private final BedMapper ids;
     private final AccountMapper accounts;
+    private final CredentialService credentials;
     private final ActivityMapper log;
 
-    public StayService(StayMapper stays, BedService beds, BedMapper ids, AccountMapper accounts, ActivityMapper log, AccessMapper access) {
+    public StayService(StayMapper stays, BedService beds, BedMapper ids, AccountMapper accounts,
+                       ActivityMapper log, AccessMapper access, CredentialService credentials) {
+        this.credentials = credentials;
         this.access = access;
         this.stays = stays;
         this.beds = beds;
@@ -84,6 +87,7 @@ public class StayService {
         stays.create(site, person, actor.id(), start, input.contactName().strip(), input);
         long id = ids.lastId();
         var link = stays.lock(site, id);
+        credentials.prepareElder(actor,person,link.name());
         log.log(actor, "办理入住", link.name() + " 入住 " + link.bed() + " 床，档案 " + person);
         return id;
     }

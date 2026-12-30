@@ -15,12 +15,17 @@ public interface CareMapper {
                   LocalDateTime changedAt, String by, String internalNote, String issue) {}
     record Current(long id, long stayId, long authorId, int revision, boolean pending, boolean authorActive, LocalDateTime happenedAt) {}
 
-    @Select("""
+    // 退住后原护理员已没有操作权。列表、角标和 CareService.mayInvestigate 使用相同条件。
+    String SUPERVISOR_SCOPE = "(s.discharged_at IS NOT NULL OR c.author_id<>s.nurse_id OR NOT a.active)";
+
+    @Select({"""
         SELECT c.id,s.id AS stay_id,s.person_id,p.name,CONCAT(r.room_no,'-',b.position_no) AS bed,
                c.kind,c.happened_at,c.recorded_at,c.summary,a.name AS author,c.author_id,
                c.internal_note,c.revision,c.pending,
-               (#{admin} AND c.pending AND (c.author_id<>s.nurse_id OR NOT a.active)) AS can_review,
-               (#{admin} AND NOT c.pending AND (c.author_id<>s.nurse_id OR NOT a.active)) AS can_report,
+        """,
+        "(#{admin} AND c.pending AND " + SUPERVISOR_SCOPE + ") AS can_review,",
+        "(#{admin} AND NOT c.pending AND " + SUPERVISOR_SCOPE + ") AS can_report,",
+        """
                IF(#{admin},c.issue,NULL) AS issue
         FROM care_record c JOIN stay s ON s.id=c.stay_id AND s.site_id=c.site_id
         JOIN person p ON p.site_id=s.site_id AND p.id=s.person_id
@@ -30,7 +35,7 @@ public interface CareMapper {
         WHERE c.site_id=#{site} AND (#{nurse} IS NULL OR (s.nurse_id=#{nurse} AND s.discharged_at IS NULL))
           AND (#{stay} IS NULL OR c.stay_id=#{stay})
         ORDER BY c.happened_at DESC,c.id DESC
-        """)
+        """})
     List<Record> list(long site, Long nurse, Long stay, boolean admin);
 
     record Day(LocalDate date, long count) {}
@@ -48,8 +53,8 @@ public interface CareMapper {
         SELECT COUNT(*) FROM care_record c
         JOIN stay s ON s.id=c.stay_id AND s.site_id=c.site_id
         JOIN account a ON a.site_id=c.site_id AND a.id=c.author_id
-        WHERE c.site_id=#{site} AND c.pending AND (c.author_id<>s.nurse_id OR NOT a.active)
-        """)
+        WHERE c.site_id=#{site} AND c.pending AND
+        """ + SUPERVISOR_SCOPE)
     long pendingReview(long site);
 
     @Select("""

@@ -13,6 +13,7 @@ const emit = defineEmits<{
 }>()
 const kind = props.action.kind
 const account = 'account' in props.action ? props.action.account : undefined
+const firstIssue = kind === 'resend' && account?.firstInviteIssued === false
 const username = ref('')
 const name = ref('')
 const kinship = ref('')
@@ -30,17 +31,17 @@ const scopes = [
 const instructions = {
   elder: '已核实长者本人身份与开户意愿',
   family: '已核实家属身份、亲属关系及长者本人同意',
-  resend: '已核实账号本人身份及重发意愿',
+  resend: firstIssue ? '已核实账号本人身份与激活意愿' : '已核实账号本人身份及重发意愿',
   scope: '已核实接收人身份和长者本次授权意愿',
   unlink: '已核实身份及长者本人解除关系的意愿'
 }
 const titles = {
-  elder: '开通长者账号', family: '添加家属', resend: '重发激活码', scope: '设置授权', unlink: '解除关系'
+  elder: '开通长者账号', family: '添加家属', resend: firstIssue ? '发放激活码' : '重发激活码', scope: '设置授权', unlink: '解除关系'
 }
 const label = computed(() => {
   if (kind === 'elder') return '确认开通'
   if (kind === 'family') return existing.value ? '确认关联' : '创建并关联'
-  if (kind === 'resend') return '确认重发'
+  if (kind === 'resend') return firstIssue ? '确认发放' : '确认重发'
   if (kind === 'unlink') return '确认解除'
   return scope.value === 'NONE' ? '确认停止共享' : '保存授权'
 })
@@ -94,7 +95,7 @@ async function submit() {
       const path = base + '/access/' + account.id
       if (kind === 'resend') {
         const receipt = await api<Invite>(path + '/invite', { verified: true })
-        emit('complete', '已重发激活码，请使用新码激活。', receipt)
+        emit('complete', firstIssue ? '已发放激活码，请本人完成首次注册。' : '已重发激活码，请使用新码激活。', receipt)
       } else if (kind === 'scope') {
         await api(path, { scope: scope.value, verified: true })
         emit('complete', account.name + ' · ' + scopeNames[scope.value])
@@ -128,7 +129,7 @@ async function submit() {
       <button type="button" :disabled="busy" :aria-pressed="existing" @click="existing = true">关联已有账号</button>
     </div>
     <template v-if="kind === 'elder' || kind === 'family'">
-      <p v-if="kind === 'elder'" class="muted">为 {{ stay.name }} 本人开通。交付激活码后，由长者在登录页设置密码。</p>
+      <p v-if="kind === 'elder'" class="muted">为 {{ stay.name }} 本人开通。交付激活码后，由长者在登录页选择“首次注册”并设置密码。</p>
       <p v-else class="muted">{{ existing ? '请核准已有家属账号的用户名与姓名。' : '为家属创建独立账号，激活后方可授权。' }}关联不会自动共享或变更回拨联系人。</p>
       <label class="field">用户名
         <input v-model.trim="username" type="text" required :disabled="busy" maxlength="32"
@@ -148,7 +149,8 @@ async function submit() {
         <strong>{{ account.name }}<span v-if="account.kinship"> · {{ account.kinship }}</span></strong>
         <p>用户名　{{ account.username }}</p>
       </div>
-      <p v-if="kind === 'resend'">重发后请使用新激活码。请将新码单独交给账号本人。</p>
+      <p v-if="firstIssue">请单独交付给账号本人。本人在登录页选择“首次注册”并设置密码后才可登录。</p>
+      <p v-else-if="kind === 'resend'">重发后请使用新激活码。请将新码单独交给账号本人。</p>
       <p v-else-if="kind === 'unlink'" class="caution">解除后，这位家属将立即失去对这位长者的查阅权限。家属账号及回拨联系人不变。</p>
       <div v-else class="stack choices" role="radiogroup" aria-label="本次查阅范围">
         <label v-for="opt in scopes" :key="opt.id" :class="{ chosen: scope === opt.id }">

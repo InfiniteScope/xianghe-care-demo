@@ -5,7 +5,7 @@ import { strict as assert } from 'node:assert'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../../',import.meta.url))
-const output = root+'.local/'+(process.env.XH_PERF_RUN==='yes'?'perf':'v03')+'/screens/'
+const output = root+'.local/'+(process.env.XH_PERF_RUN==='yes'?'perf':'v04')+'/screens/'
 mkdirSync(output,{recursive:true})
 const credentials = Object.fromEntries(readFileSync(process.env.XH_TEST_USERS || root+'.local/users.properties','utf8').trim().split(/\r?\n/).map(v=>v.split('=')))
 const base = 'http://127.0.0.1:'+Number(process.env.APP_PORT||18080)
@@ -84,12 +84,13 @@ try {
   for(const name of ['family','elder','desk','care','admin']) {
     const page = await open(name)
     await capture(page,name)
-    const nav = page.locator('nav button')
+    const nav = page.locator('nav button:not(.more)')
     for(let i=1;i<await nav.count();i++) {
       await nav.nth(i).click()
       await capture(page,name+'-'+i)
     }
     if(name==='elder'){
+      await nav.first().click()
       await page.getByLabel('切换特大字').click()
       for(let i=0;i<await nav.count();i++) {
         await nav.nth(i).click()

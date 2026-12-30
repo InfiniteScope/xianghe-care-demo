@@ -13,7 +13,7 @@ const search = computed(() => query.value.normalize('NFKC').trim().toLowerCase()
 const filtering = computed(() => !!(search.value || status.value || allFloors.value))
 const filters = [
   { id: '', title: '全部' }, { id: 'FREE', title: '有空床' },
-  { id: 'OCCUPIED', title: '有入住' }
+  { id: 'OCCUPIED', title: '有入住' }, { id:'AWAY', title:'外出中' }
 ]
 
 const floors = computed(() => {
@@ -32,7 +32,7 @@ const rooms = computed(() => {
     const row = byRoom.get(key) ?? { room: bed.room, floor: bed.floor, list: [] as Bed[], free: 0 }
     byRoom.set(key, row)
     if (bed.state === 'FREE') row.free++
-    if (status.value && bed.state !== status.value) continue
+    if (status.value==='AWAY' ? !bed.away : status.value && bed.state !== status.value) continue
     if (search.value && ![bed.label, bed.room, bed.personName, bed.personId ? codeOf(bed.personId) : '']
       .some(value => value?.normalize('NFKC').toLowerCase().includes(search.value))) continue
     row.list.push(bed)
@@ -54,7 +54,7 @@ function clearFilters() {
 }
 
 function label(bed: Bed) {
-  if (bed.state === 'OCCUPIED') return bed.personName || '已入住'
+  if (bed.state === 'OCCUPIED') return (bed.personName || '已入住')+(bed.away?' · 外出保床':'')
   return '空床 · 入住'
 }
 </script>
@@ -68,7 +68,7 @@ function label(bed: Bed) {
       </button>
     </div>
     <div class="states" role="group" aria-label="床位状态">
-      <button v-for="f in filters" :key="f.id" :aria-pressed="status === f.id" @click="status = f.id">
+      <button v-for="f in filters" :key="f.id" :aria-pressed="status === f.id" @click="status = f.id; if (f.id==='AWAY') allFloors = true">
         {{ f.title }}
       </button>
     </div>
@@ -89,7 +89,7 @@ function label(bed: Bed) {
         <span v-if="filtering" class="capacity">{{ room.floor }} 楼 · {{ room.list.length }} 床匹配</span>
         <span v-else class="capacity" :class="{ free: room.free }">{{ room.free ? room.free + ' 床可用' : '已满' }}</span>
       </div>
-      <button v-for="bed in room.list" :key="bed.id" :class="['bed', bed.state]"
+      <button v-for="bed in room.list" :key="bed.id" :class="['bed', bed.state, {away:bed.away}]"
         :aria-label="bed.label + ' 床，' + label(bed)" @click="emit('choose', bed)">
         <BedSingle :size="20" />
         <span>{{ bed.label.split('-').pop() }} 床</span>
@@ -125,6 +125,7 @@ function label(bed: Bed) {
 .bed { display: grid; grid-template-columns: auto auto minmax(0,1fr) auto; gap: 9px; align-items: center; padding: 8px 12px; text-align: left; border-radius: 12px; min-height: 47px; border: 1px solid transparent; color: #436256; background: #f2f6f4; }
 .bed strong { min-width: 0; overflow-wrap: anywhere; font-size: 15px; }
 .bed.FREE { color:#086849; border:1px dashed #5e9d83; background:#e7f5eb }
+.bed.away { color:#7d4b14; background:#fff4e1; border-color:#ead2ab }
 .capacity { display: inline-flex; align-items: center; gap: 6px; color: var(--sub); }
 .capacity::before { content: ''; width: 7px; height: 7px; background: #c4cec9; border-radius: 50%; }
 .capacity.free { color:var(--g); font-weight:600; background:#def0e2; padding:3px 9px; border-radius:20px; font-size:13px }

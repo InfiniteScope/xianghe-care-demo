@@ -5,7 +5,7 @@ import { api } from '../../api'
 import type { AccessInfo, Invite, Stay } from '../../types'
 import InviteReceipt from '../staff/InviteReceipt.vue'
 import AccessEditor from './AccessEditor.vue'
-import { scopeNames, statusOf, type AccessAction } from './access'
+import { accountHint, scopeNames, statusOf, type AccessAction } from './access'
 
 const props = defineProps<{ stay: Stay }>()
 const emit = defineEmits<{ busy: [value: boolean]; delivering: [value: boolean]; back: [] }>()
@@ -73,7 +73,7 @@ onBeforeUnmount(() => {
 <template>
   <div ref="panel" class="access stack" tabindex="-1">
     <template v-if="invite">
-      <p class="info">请本人在登录页激活账号并设置密码。</p>
+      <p class="info">请本人在登录页选择“首次注册”，在 24 小时内使用新码激活并设置密码。</p>
       <InviteReceipt :invite="invite" @close="dismiss"/>
     </template>
     <AccessEditor v-else-if="edit && info" :action="edit" :stay="stay" :families="info.families"
@@ -94,12 +94,14 @@ onBeforeUnmount(() => {
               <strong>{{ info.elder.name }}</strong>
               <span class="tag" :class="{ pending: !info.elder.activated }">{{ statusOf(info.elder) }}</span>
             </div>
-            <p class="muted">用户名　{{ info.elder.username }}</p>
+            <p class="muted">用户名　<span class="username">{{ info.elder.username }}</span></p>
+            <p v-if="!info.elder.active || !info.elder.activated" class="muted">{{ accountHint(info.elder) }}</p>
+            <p v-if="info.elder.firstInviteIssued === false" class="muted">暂不激活也可接受护理，由前台核验代查。</p>
             <button v-if="info.elder.active && !info.elder.activated && !info.elder.resetPending" class="link"
-              @click="open({kind:'resend', account: info.elder})"><KeyRound :size="15"/>重发激活码</button>
+              @click="open({kind:'resend', account: info.elder})"><KeyRound :size="15"/>{{ info.elder.firstInviteIssued === false ? '发放激活码' : '重发激活码' }}</button>
           </div>
           <div v-else class="split person new">
-            <p class="muted">本人可按需开通。</p>
+            <p class="muted">尚未开通，按本人意愿办理。不使用手机也可由前台核验代查。</p>
             <button class="btn outline" @click="open({kind:'elder'})"><Plus :size="16"/>开通长者账号</button>
           </div>
         </section>
@@ -117,10 +119,11 @@ onBeforeUnmount(() => {
               <span class="tag" :class="{ pending: !family.activated }">{{ statusOf(family) }}</span>
             </div>
             <p class="muted">用户名　{{ family.username }}</p>
+            <p v-if="!family.active || !family.activated" class="muted">{{ accountHint(family) }}</p>
             <p class="scope">本次查阅　<strong>{{ scopeNames[family.scope ?? 'NONE'] }}</strong></p>
             <div class="row operations">
               <button v-if="family.active && !family.activated && !family.resetPending" class="link"
-                @click="open({kind:'resend', account:family})"><KeyRound :size="15"/>重发激活码</button>
+                @click="open({kind:'resend', account:family})"><KeyRound :size="15"/>{{ family.firstInviteIssued === false ? '发放激活码' : '重发激活码' }}</button>
               <button v-if="(family.active && family.activated) || family.scope" class="link"
                 @click="open({kind:'scope', account:family})">设置授权</button>
               <button class="link unlink" @click="open({kind:'unlink', account:family})">解除关系</button>

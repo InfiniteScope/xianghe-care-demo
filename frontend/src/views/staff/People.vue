@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { ChevronRight, Plus, Search, ClipboardList, MessageCircle, UsersRound } from 'lucide-vue-next'
 import type { Staff, Stay, Care } from '../../types'
 import Modal from '../../components/Modal.vue'
 import { matchesPerson, numberOf, stamp, stayCode, useSave } from './common'
 
 const props = defineProps<{ nurse: boolean; stays: Stay[]; staff: Staff[]; records: Care[] }>()
+const ResidentPreferences = defineAsyncComponent(() => import('../../components/ResidentPreferences.vue'))
 const emit = defineEmits<{ add: [person: Stay]; read: [record: Care]; refresh: []; navigate: [page: string] }>()
 const query = ref('')
 const status = ref('all')
@@ -33,6 +34,9 @@ const filtered = computed(() => props.stays.filter(s => {
 const caregivers = computed(() => props.staff.filter(p => p.role === 'care' && p.active && p.activated))
 const history = computed(() => props.records.filter(c => c.stayId === selected.value?.id))
 watch([query, status], () => { limit.value = 20 })
+watch(()=>props.stays, list=>{
+  if (props.nurse && selected.value) selected.value = list.find(s=>s.id===selected.value?.id)
+})
 const { saving, error, submit } = useSave(() => {
   selected.value = undefined
   emit('refresh')
@@ -119,6 +123,7 @@ function assign() {
           <p class="secondary" v-if="selected.dischargedAt">退住办结　{{ stamp(selected.dischargedAt) }}</p>
           <p v-if="!nurse">责任护理员　{{ selected.nurse }}</p>
         </div>
+        <ResidentPreferences v-if="nurse && !selected.dischargedAt" :key="selected.id" :stay-id="selected.id" :editable="false"/>
         <form v-if="!nurse && !selected.dischargedAt" class="assignment" @submit.prevent="assign">
           <label class="field">调整护理分工
             <select v-model.number="nurseId" @change="error = ''" :disabled="saving">
