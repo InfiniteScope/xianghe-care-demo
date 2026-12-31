@@ -14,6 +14,9 @@ export class RequestError extends Error {
 
 export async function api<T=void>(path:string, body?:unknown):Promise<T>{
   const write = body !== undefined
+  if (write && !navigator.onLine) {
+    throw new RequestError(0, '网络已断开，本次操作未发送。请联网后核对再试。')
+  }
   let response:Response
   try {
     response = await fetch('/api' + path, {

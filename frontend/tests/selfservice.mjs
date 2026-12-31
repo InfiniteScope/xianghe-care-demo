@@ -9,7 +9,7 @@ assert.equal(process.env.APP_PORT,'18080')
 assert.equal(process.env.DB_NAME,'xianghe_test')
 const base='http://127.0.0.1:18080'
 const users=Object.fromEntries(readFileSync(process.env.XH_TEST_USERS,'utf8').trim().split(/\r?\n/).map(l=>l.split('=')))
-const output=fileURLToPath(new URL('../../.local/v04/selfservice/',import.meta.url))
+const output=fileURLToPath(new URL('../../.local/v05/selfservice/',import.meta.url))
 mkdirSync(output,{recursive:true})
 const browser=await chromium.launch({channel:process.env.BROWSER||'msedge',headless:true})
 const errors=[]

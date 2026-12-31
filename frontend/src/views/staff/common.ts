@@ -31,7 +31,7 @@ export function messageOf(error: unknown) {
   return error instanceof Error ? error.message : '连接失败，请稍后重试'
 }
 
-export function useSave(done: () => void) {
+export function useSave(done: () => void, onError?: (e: unknown) => void) {
   const saving = ref(false)
   const error = ref('')
   async function submit(path: string, payload: Record<string, unknown>, message: string) {
@@ -44,6 +44,7 @@ export function useSave(done: () => void) {
       done()
     } catch (e) {
       error.value = messageOf(e)
+      onError?.(e)
     } finally {
       saving.value = false
     }

@@ -77,13 +77,15 @@ public class AccessService {
         return credentials.invite(actor,related(actor,current(actor,id),account));
     }
 
-    public void change(Actor actor,long id,long account,String scope,boolean unlink) {
+    public void change(Actor actor,long id,long account,String scope,boolean unlink,long version) {
         var stay=current(actor,id);
         var target=related(actor,stay,account);
         if (!"family".equals(target.role)) throw missing();
         long site=actor.siteId();
         boolean enable=!"NONE".equals(scope);
         if (enable && (!target.active || !target.activated)) throw conflict("家属账号未激活或已停用");
+        if (access.claim(site,stay.personId(),account,version)!=1)
+            throw conflict("授权已变更，本次操作未保存。请重新核对长者意愿。");
         String reason=unlink ? "解除关系" : enable ? "调整范围" : "前台撤销";
         access.close(site,id,account,actor.id(),reason);
         if (unlink) access.unlink(site,stay.personId(),account);

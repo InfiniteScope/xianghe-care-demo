@@ -5,12 +5,13 @@ import type { Bed } from '../../types'
 import Modal from '../../components/Modal.vue'
 import { numberOf, useSave } from './common'
 
-const props = defineProps<{ beds: Bed[] }>()
+const props = defineProps<{ beds: Bed[]; intent?: string }>()
 const emit = defineEmits<{ refresh: [] }>()
 const query = ref('')
-const filter = ref('all')
+const filter = ref(props.intent === 'free' ? 'FREE' : 'all')
 const floors = computed(() => [...new Set(props.beds.map(b => b.floor))].sort((a, b) => a - b))
-const floor = ref(floors.value[0] ?? 1)
+const initialFloor = Number(props.intent?.match(/^floor:(\d+)$/)?.[1])
+const floor = ref(props.intent === 'free' ? 0 : floors.value.includes(initialFloor) ? initialFloor : floors.value[0] ?? 1)
 const selected = ref<Bed>()
 const adding = ref(false)
 const door = ref('')
@@ -20,7 +21,7 @@ const statuses = { FREE: '可用', OCCUPIED: '已入住' }
 const rooms = computed(() => {
   const grouped = new Map<string, Bed[]>()
   for (const b of props.beds) {
-    if (b.floor !== floor.value) continue
+    if (floor.value && b.floor !== floor.value) continue
     const existing = grouped.get(b.room)
     if (existing) existing.push(b)
     else grouped.set(b.room, [b])
@@ -65,13 +66,14 @@ defineExpose({ create })
     <section class="card">
       <div class="staff-tools">
         <div class="floors" role="group" aria-label="选择楼层">
+          <button :aria-pressed="floor === 0" @click="floor = 0">全部楼层</button>
           <button v-for="f in floors" :key="f" :aria-pressed="f === floor" @click="floor = f">
             {{ f }} 楼 <small>{{ beds.filter(b => b.floor === f && b.state === 'FREE').length }} 空</small>
           </button>
         </div>
         <label class="staff-search">
           <Search :size="18"/>
-          <input type="search" aria-label="搜索本层房间" v-model="query" placeholder="本层房间号、床号或长者姓名">
+          <input type="search" :aria-label="floor ? '搜索本层房间' : '搜索全院房间'" v-model="query" placeholder="房间号、床号或长者姓名">
         </label>
       </div>
       <div class="split room-tools">
@@ -95,7 +97,7 @@ defineExpose({ create })
         </button>
       </section>
     </div>
-    <p v-if="!rooms.length" class="card empty">本层没有符合条件的房间</p>
+    <p v-if="!rooms.length" class="card empty">没有符合条件的房间</p>
 
     <Modal v-if="selected" :title="selected.label + ' 床'" @close="selected = undefined">
       <div class="stack">

@@ -5,7 +5,7 @@
     <groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>3.5.14</version>
     <relativePath/>
   </parent>
-  <groupId>cn.xianghe</groupId><artifactId>xianghe</artifactId><version>0.4.0</version>
+  <groupId>cn.xianghe</groupId><artifactId>xianghe</artifactId><version>0.5.0</version>
   <name>Xianghe</name>
   <properties><java.version>17</java.version><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties>
   <dependencies>

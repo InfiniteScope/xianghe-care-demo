@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS care_record (
  author_id BIGINT NOT NULL, kind VARCHAR(40) NOT NULL, summary VARCHAR(500) NOT NULL,
  internal_note VARCHAR(500) NOT NULL DEFAULT '', happened_at DATETIME NOT NULL,
  recorded_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, revision INT NOT NULL DEFAULT 0, pending BOOLEAN NOT NULL DEFAULT FALSE,
- issue VARCHAR(200),
+ issue VARCHAR(200), request_id CHAR(36) CHARACTER SET ascii, request_fingerprint CHAR(64) CHARACTER SET ascii,
+ UNIQUE KEY uq_care_request(site_id,author_id,request_id),
  UNIQUE KEY(site_id,id), KEY(site_id,stay_id,happened_at),
  FOREIGN KEY(site_id,stay_id) REFERENCES stay(site_id,id), FOREIGN KEY(site_id,author_id) REFERENCES account(site_id,id)
 ) ENGINE=InnoDB;
@@ -100,6 +101,7 @@ CREATE TABLE IF NOT EXISTS staff_assignment (
 CREATE TABLE IF NOT EXISTS family_relationship (
  site_id BIGINT NOT NULL, account_id BIGINT NOT NULL, person_id BIGINT NOT NULL,
  kinship VARCHAR(16) NOT NULL, verified_by BIGINT, verified_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ access_version BIGINT NOT NULL DEFAULT 0,
  active BOOLEAN NOT NULL DEFAULT TRUE, PRIMARY KEY(site_id,person_id,account_id),
  FOREIGN KEY(site_id,account_id) REFERENCES account(site_id,id),
  FOREIGN KEY(site_id,person_id) REFERENCES person(site_id,id),
@@ -128,7 +130,7 @@ CREATE TABLE IF NOT EXISTS meal_menu (
  id BIGINT PRIMARY KEY AUTO_INCREMENT, site_id BIGINT NOT NULL, meal_date DATE NOT NULL,
  slot VARCHAR(12) NOT NULL CHECK(slot IN ('BREAKFAST','LUNCH','DINNER')),
  first_dish VARCHAR(80) NOT NULL, second_dish VARCHAR(80) NOT NULL,
- published_by BIGINT NOT NULL, published_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ published_by BIGINT NULL, published_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  UNIQUE KEY(site_id,id), UNIQUE KEY(site_id,meal_date,slot),
  FOREIGN KEY(site_id,published_by) REFERENCES account(site_id,id)
 ) ENGINE=InnoDB;

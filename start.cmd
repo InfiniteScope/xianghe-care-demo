@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 chcp 65001 >nul
-if not exist .local\users.properties (
+if not defined XH_DEMO_USERS if not exist .local\v05\users.properties (
   java -Dfile.encoding=UTF-8 tools\CreateDemo.java
   if errorlevel 1 goto failed
 )

@@ -1,12 +1,34 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { BedSingle, ChevronRight, DoorOpen, Plus, Search } from 'lucide-vue-next'
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { BedSingle, ChevronRight, DoorOpen, Plus, Search, List, LayoutGrid, ArrowUpRight } from 'lucide-vue-next'
 import type { Bed } from '../../types'
+import PageState from '../../components/PageState.vue'
 import { codeOf } from './people'
 
-const props = defineProps<{ beds: Bed[]; floor: number }>()
+const props = defineProps<{ beds: Bed[]; floor: number; stale:boolean }>()
 const emit = defineEmits<{ choose: [bed: Bed]; 'update:floor': [floor: number] }>()
 const query = ref('')
+const input = ref<HTMLInputElement>()
+const dense = ref(false)
+const occupancy = computed(()=>{
+  const occupied = props.beds.filter(b=>b.state==='OCCUPIED').length
+  const away = props.beds.filter(b=>b.away).length
+  const free = props.beds.filter(b=>b.state==='FREE').length
+  return { occupied, free, away, rate:props.beds.length ? (100 * occupied/props.beds.length).toFixed(1) : '0.0' }
+})
+function selectAll(filter:string) {
+  query.value=''
+  allFloors.value=true
+  status.value=filter
+}
+function shortcut(event:KeyboardEvent) {
+  if (event.key!=='/' || event.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
+      document.querySelector('dialog[open]') || (event.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')) return
+  event.preventDefault()
+  input.value?.focus()
+}
+onMounted(()=>window.addEventListener('keydown',shortcut))
+onBeforeUnmount(()=>window.removeEventListener('keydown',shortcut))
 const status = ref('')
 const allFloors = ref(false)
 const search = computed(() => query.value.normalize('NFKC').trim().toLowerCase())
@@ -60,6 +82,22 @@ function label(bed: Bed) {
 </script>
 
 <template>
+  <section v-if="beds.length" class="summary card" aria-label="全院床位概况">
+    <div class="rate">
+      <span>全院入住率</span>
+      <strong>{{ occupancy.rate }}<small>%</small></strong>
+      <div class="bar" aria-hidden="true"><div :style="{width:occupancy.rate+'%'}"></div></div>
+    </div>
+    <button v-for="item in [
+      {key:'FREE',label:'可用空床',total:occupancy.free,unit:'张'},
+      {key:'OCCUPIED',label:'在住长者',total:occupancy.occupied,unit:'人'},
+      {key:'AWAY',label:'其中外出保床',total:occupancy.away,unit:'人'}
+    ]" :key="item.key" type="button" :data-filter="item.key" :aria-label="'查看全院'+item.label+'，'+item.total+item.unit"
+      :aria-pressed="allFloors && !query && status===item.key" @click="selectAll(item.key)">
+      <span>{{ item.label }}<ArrowUpRight :size="15" aria-hidden="true"/></span>
+      <strong>{{ item.total }}<small>{{ item.unit }}</small></strong>
+    </button>
+  </section>
   <section v-if="beds.length" class="card filters" aria-label="筛选房间">
     <div class="floors" role="group" aria-label="选择楼层">
       <button :aria-pressed="allFloors" @click="allFloors = true">全院</button>
@@ -74,22 +112,26 @@ function label(bed: Bed) {
     </div>
     <label class="search">
       <Search :size="18" />
-      <input v-model="query" type="search" aria-label="查找房号、床号、姓名或档案号" placeholder="房号、床号、姓名或档案号"
+      <input ref="input" aria-keyshortcuts="/" v-model="query" type="search" aria-label="查找房号、床号、姓名或档案号" placeholder="房号、床号、姓名或档案号"
         @input="allFloors = !!($event.target as HTMLInputElement).value.trim()" @keydown.esc="clearFilters">
+      <kbd v-if="!query" aria-hidden="true">/</kbd>
     </label>
+    <button class="density" type="button" aria-label="紧凑列表" :title="dense?'切回房间卡片':'紧凑列表'" :aria-pressed="dense" @click="dense=!dense">
+      <LayoutGrid v-if="dense" :size="19"/><List v-else :size="20"/>
+    </button>
   </section>
   <div v-if="beds.length && filtering" class="result split">
     <span role="status">{{ allFloors ? '全院' : floor + ' 楼' }}匹配 {{ rooms.length }} 间房、{{ matches }} 张床</span>
     <button class="link" @click="clearFilters">清除筛选</button>
   </div>
-  <TransitionGroup v-if="rooms.length" name="doors" tag="div" class="room-grid">
+  <TransitionGroup v-if="rooms.length" name="doors" tag="div" class="room-grid" :class="{dense}">
     <section v-for="room in rooms" :key="room.floor + '/' + room.room" class="room card" :class="{ available: room.free }">
       <div class="split">
         <h3 class="row"><DoorOpen :size="19" />{{ room.room }} 室</h3>
         <span v-if="filtering" class="capacity">{{ room.floor }} 楼 · {{ room.list.length }} 床匹配</span>
         <span v-else class="capacity" :class="{ free: room.free }">{{ room.free ? room.free + ' 床可用' : '已满' }}</span>
       </div>
-      <button v-for="bed in room.list" :key="bed.id" :class="['bed', bed.state, {away:bed.away}]"
+      <button v-for="bed in room.list" :key="bed.id" :disabled="stale" :class="['bed', bed.state, {away:bed.away}]"
         :aria-label="bed.label + ' 床，' + label(bed)" @click="emit('choose', bed)">
         <BedSingle :size="20" />
         <span>{{ bed.label.split('-').pop() }} 床</span>
@@ -99,13 +141,57 @@ function label(bed: Bed) {
       </button>
     </section>
   </TransitionGroup>
-  <div v-else-if="beds.length" class="card empty">
-    没有符合条件的床位，请调整楼层、状态或关键词。
-  </div>
-  <div v-else class="card empty">本院暂无床位，请联系院方管理员添加房间。</div>
+  <PageState v-else-if="beds.length" state="empty" title="没有符合条件的床位" hint="请调整楼层、状态或关键词。" action="清除全部条件" @retry="clearFilters"/>
+  <PageState v-else state="empty" title="本院暂无床位" hint="请联系院方管理员添加房间。"/>
 </template>
 
 <style scoped>
+.summary{display:grid;grid-template-columns:1.2fr repeat(3,1fr);align-items:stretch;padding:0;overflow:hidden}
+.summary>button,.rate{display:grid;text-align:left;align-content:center;gap:4px;padding:14px clamp(12px,2.1vw,30px)}
+.summary>button{border-left:1px solid var(--line)}
+.summary>button:is(:hover,[aria-pressed=true]){background:var(--soft)}
+.summary>button:focus-visible{outline-offset:-4px}
+.summary span{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--sub)}
+.summary strong{font-size:28px;line-height:1.25;letter-spacing:-.015em}
+.summary small{font-size:14px;margin-left:6px;font-weight:500}
+.summary [data-filter=FREE] strong{color:var(--g)}
+.summary [data-filter=AWAY] strong{color:var(--accent)}
+.rate{grid-template-columns:auto 1fr;align-items:center;gap:4px 16px;background:linear-gradient(112deg,#e2f2e6,#f4f8ef)}
+.rate span{grid-column:1/-1}
+.bar{height:6px;border-radius:8px;background:#cfdfd3;overflow:hidden;min-width:44px}
+.bar div{height:100%;background:var(--g);border-radius:8px;transition:width .3s var(--ease)}
+.filters .density{display:grid;place-items:center;border:1px solid var(--line);border-radius:var(--radius-sm);width:44px;padding:0}
+.search kbd{position:absolute;right:10px;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--sub);border:1px solid var(--line);border-radius:5px;padding:1px 6px;font:14px var(--sans)}
+.search:focus-within kbd{display:none}
+.room-grid.dense {grid-template-columns:1fr;gap:6px}
+.dense .room{display:grid;grid-template-columns:minmax(135px, .75fr) repeat(2,minmax(0,1fr));gap:8px 14px;align-items:center;padding:8px 16px;border-radius:var(--radius-md)}
+.dense .room .split{flex-wrap:wrap;gap:4px}
+.dense .room h3{font-size:16px}
+.dense .bed{min-height:42px}
+@media(max-width:840px) {
+  .summary>button,.rate{padding:12px}
+  .rate{display:grid;grid-template-columns:1fr}
+  .bar{display:none}
+  .dense .room{grid-template-columns:110px minmax(0,1fr)}
+  .dense .bed{grid-column:2}
+  .dense .room .split{grid-row:1/3;justify-content:center}
+}
+@media(max-width:600px) {
+  .summary{grid-template-columns:1fr 1fr;gap:0}
+  .summary strong{font-size:23px}
+  .summary>button,.rate{padding:9px 13px;gap:1px}
+  .summary>button:nth-child(n+3){border-top:1px solid var(--line)}
+  .summary>button:nth-child(3){border-left:none}
+  .summary span{font-size:13px}
+  .dense .room{grid-template-columns:68px minmax(0,1fr);gap:6px;padding:9px}
+  .dense h3 svg,.dense .capacity::before{display:none}
+  .dense .room .capacity{font-size:12px;padding:3px}
+  .dense .bed{gap:5px;padding:7px}
+  .search kbd{display:none}
+}
+@media(max-height:500px) and (orientation:landscape) {
+  .summary{display:none}
+}
 .result { color:var(--sub); font-size:15px; padding-inline:4px; gap:8px; flex-wrap:wrap }
 .result button { min-height:40px }
 .filters { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; padding: 12px 16px; }
@@ -116,7 +202,7 @@ function label(bed: Bed) {
 .floors button[aria-pressed=true] { background: var(--g); color: white; }
 .search { position: relative; flex: 1 1 210px; }
 .search svg { position: absolute; top: 50%; left: 12px; transform: translateY(-50%); color: var(--sub); }
-.search input { padding-left: 38px; min-height: 42px; }
+.search input[type=search]:not([type=checkbox]) { padding-left: 38px; min-height: 42px; }
 .room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr)); gap: 15px; }
 .room { display: flex; flex-direction: column; gap: 9px; padding: 16px; }
 .room h3 { gap: 8px; font-size:17px; letter-spacing:.02em; }
@@ -161,6 +247,7 @@ function label(bed: Bed) {
 @media (max-width: 519px) {
   .filters { gap: 7px; padding: 10px; }
   .floors, .states { width: 100%; }
+  .filters .density{flex:0 0 44px}
   .filters button { flex: 1; padding-inline: 4px; font-size: 14px; white-space: nowrap; }
   .floors { flex-wrap: nowrap; overflow-x: auto; }
   .room-grid { gap: 12px; grid-template-columns: minmax(0, 1fr); }

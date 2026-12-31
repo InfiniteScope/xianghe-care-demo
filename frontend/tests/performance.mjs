@@ -8,12 +8,12 @@ const root=fileURLToPath(new URL('../../',import.meta.url))
 const port=Number(process.env.APP_PORT||18080)
 if(![18080,18081].includes(port)) throw Error('仅允许本机独立模拟库实例')
 const base='http://127.0.0.1:'+port
-const creds=Object.fromEntries(readFileSync(process.env.XH_TEST_USERS||root+'.local/users.properties','utf8').trim().split(/\r?\n/).map(s=>s.split('=')))
+const creds=Object.fromEntries(readFileSync(process.env.XH_TEST_USERS||root+'.local/v05/users.properties','utf8').trim().split(/\r?\n/).map(s=>s.split('=')))
 const original=process.argv.includes('--baseline')
 const tag=original?'base':'optimized'
 const repeat=process.argv.includes('--repeat')
 const sustained=process.argv.includes('--sustained')
-const dir=root+'.local/perf/'
+const dir=root+'.local/v05/perf/'
 mkdirSync(dir,{recursive:true})
 const round=n=>Math.round(n*100)/100
 function stats(values){

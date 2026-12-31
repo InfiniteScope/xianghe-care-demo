@@ -71,7 +71,7 @@ onBeforeUnmount(() => {
   window.clearInterval(timer)
   document.removeEventListener('visibilitychange', visibility)
 })
-defineExpose({ refresh, saved, loading })
+defineExpose({ refresh, saved, loading, editing:computed(() => !!draft.value) })
 
 function edit() {
   if (!saved.value || !props.editable || loading.value) return

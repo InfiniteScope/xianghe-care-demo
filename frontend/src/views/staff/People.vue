@@ -1,32 +1,46 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
-import { ChevronRight, Plus, Search, ClipboardList, MessageCircle, UsersRound } from 'lucide-vue-next'
+import { ChevronRight, Plus, Search, ClipboardList, MessageCircle, ClipboardClock } from 'lucide-vue-next'
 import type { Staff, Stay, Care } from '../../types'
+import MetricBand from './MetricBand.vue'
 import Modal from '../../components/Modal.vue'
 import { matchesPerson, numberOf, stamp, stayCode, useSave } from './common'
 
-const props = defineProps<{ nurse: boolean; stays: Stay[]; staff: Staff[]; records: Care[] }>()
+const props = defineProps<{ nurse: boolean; stays: Stay[]; staff: Staff[]; records: Care[]; pendingCount: number; today: string; intent?: string }>()
 const ResidentPreferences = defineAsyncComponent(() => import('../../components/ResidentPreferences.vue'))
-const emit = defineEmits<{ add: [person: Stay]; read: [record: Care]; refresh: []; navigate: [page: string] }>()
+const emit = defineEmits<{ add: [person: Stay]; read: [record: Care]; refresh: []; navigate: [page: string, intent?: string] }>()
 const query = ref('')
-const status = ref('all')
+const status = ref(!props.nurse && props.intent === 'active' ? 'active' : 'all')
 const limit = ref(20)
 const selected = ref<Stay>()
 const nurseId = ref(0)
 const historyLimit = ref(5)
-const tabs = props.nurse ? [['all', '全部长者'], ['todo', '今日未记录']]
+const tabs = props.nurse ? [['all', '全部长者'], ['todo', '今日未记录'], ['done', '已记录']]
   : [['all', '全部'], ['active', '在住'], ['out', '已退住']]
 const progress = computed(() => {
   const done = props.stays.filter(p => p.todayCount > 0).length
   return {
     done,
     count: props.stays.reduce((n, p) => n + p.todayCount, 0),
-    pending: props.records.filter(r => r.pending).length,
+    pending: props.pendingCount,
     percent: props.stays.length ? 100 * done / props.stays.length : 0,
   }
 })
+const stats = computed(() => [
+  { action: 'done', title: '今日已记录', count: progress.value.done, unit: '/ ' + props.stays.length + ' 人' },
+  { action: 'todo', title: '今日未记录', icon: ClipboardClock, count: props.stays.length - progress.value.done, unit: '人' },
+  { action: 'today', title: '护理记录', icon: ClipboardList, count: progress.value.count, unit: '条' },
+  { action: 'requests', title: '待核对', icon: MessageCircle, count: progress.value.pending, unit: '条', highlight: !!progress.value.pending },
+])
+function selectMetric(action: string) {
+  if (action === 'today') return emit('navigate', 'records', 'day:' + props.today)
+  if (action === 'requests') return emit('navigate', 'requests')
+  query.value = ''
+  status.value = action
+}
 const filtered = computed(() => props.stays.filter(s => {
   if (status.value === 'todo' && s.todayCount) return false
+  if (status.value === 'done' && !s.todayCount) return false
   if (status.value === 'active' && s.dischargedAt) return false
   if (status.value === 'out' && !s.dischargedAt) return false
   return matchesPerson(s, query.value)
@@ -57,23 +71,9 @@ function assign() {
 </script>
 
 <template>
-  <div v-if="nurse" class="coverage">
-    <section class="summary" aria-label="今日护理概况">
-      <div class="completed">
-        <span class="caption"><UsersRound :size="17"/>今日已记录</span>
-        <span><strong>{{ progress.done }}</strong> / {{ stays.length }} 人</span>
-        <div class="track" aria-hidden="true"><i :style="{width: progress.percent + '%'}"></i></div>
-      </div>
-      <button @click="emit('navigate', 'records')">
-        <span class="caption"><ClipboardList :size="17"/>护理记录<ChevronRight :size="14"/></span>
-        <span><strong>{{ progress.count }}</strong> 条</span>
-      </button>
-      <button @click="emit('navigate', 'requests')" :class="{attention:progress.pending}">
-        <span class="caption"><MessageCircle :size="17"/>待核对<ChevronRight :size="14"/></span>
-        <span><strong>{{ progress.pending }}</strong> 条</span>
-      </button>
-    </section>
-  </div>
+  <section v-if="nurse" class="coverage" aria-label="今日护理概况">
+    <MetricBand :items="stats" :percent="progress.percent" @select="selectMetric"/>
+  </section>
   <section class="card directory">
     <div class="staff-tools">
       <div class="tabs" role="group" aria-label="筛选长者">
@@ -83,6 +83,9 @@ function assign() {
         <Search :size="18"/><input type="search" v-model="query" aria-label="搜索长者" placeholder="姓名、床号、档案号或入住单号">
       </label>
     </div>
+    <p class="secondary result-count" aria-live="polite">
+      共 {{ filtered.length }} {{ nurse ? '位长者' : '份入住档案' }}<span v-if="status === 'todo'"> · 登记今天的护理后将移出此名单</span>
+    </p>
     <div v-for="p in filtered.slice(0, limit)" :key="p.id" class="entry split person">
       <button class="identity" @click="show(p)">
         <span class="dot avatar">{{ p.name[0] }}</span>
@@ -149,28 +152,12 @@ function assign() {
 </template>
 
 <style scoped>
-.directory,.coverage{container-type:inline-size}
-.summary{display:grid;grid-template-columns:1.2fr 1fr 1fr;align-items:stretch;border:1px solid var(--line);border-radius:var(--rad);overflow:hidden;background:var(--paper);font-size:14px}
-.summary button,.completed{display:grid;align-content:center;gap:6px;text-align:left;padding:19px 26px;position:relative}
-.caption{display:flex;align-items:center;gap:7px;color:var(--sub)}
-.caption svg{color:var(--g)}
-.caption svg:nth-child(2){margin-left:auto}
-.summary strong{font-size:28px;line-height:1.2;letter-spacing:-.5px;font-weight:650}
-.summary span:not(.caption){font-variant-numeric:tabular-nums}
-.completed{color:#deeae4;background:radial-gradient(ellipse at 94% 115%,#377e66,transparent 68%),linear-gradient(115deg,#15493f,#165b4a)}
-.summary .caption{font-weight:550}
-.summary button:last-child .caption svg:first-child{color:#a45d20}
-.summary button:nth-child(2) .caption svg:first-child{color:#346884}
+.directory{container-type:inline-size}
+.result-count{margin-bottom:12px}
 .directory .person{transition:background-color .18s}
-@media(hover:hover){.directory .person:hover{background:#f5f9f6}}
-.completed strong,.completed .caption,.completed svg{color:white}
-.track{height:4px;background:#ffffff3d;border-radius:5px;overflow:hidden}
-.track i{display:block;height:100%;background:#f0ce8e;border-radius:5px}
-.summary button:last-child:before{content:'';position:absolute;left:0;top:22%;height:56%;border-left:1px solid var(--line)}
-.summary button:hover{background:#f4f8f5}
-.summary .attention strong{color:#965623}
+@media(hover:hover){.directory .person:hover{background:var(--bg)}}
 .tabs,.add{display:flex;align-items:center}
-.tabs{gap:4px}
+.tabs{gap:4px;flex-wrap:wrap}
 .tabs button,.add{font-size:15px;border-radius:12px;padding:10px 13px;min-height:42px}
 .tabs button{color:var(--sub)}
 .tabs button[aria-pressed=true],.add{background:var(--soft);color:var(--g);font-weight:600}
@@ -194,7 +181,6 @@ function assign() {
 .assignment p{grid-column:1/-1}
 h3{margin-bottom:5px}
 @container(max-width:740px){
-  .summary button,.completed{padding:16px 19px}
   .identity .avatar{display:none}
   .identity{grid-template-columns:minmax(0,1fr) auto;gap:5px 8px;font-size:15px}
   .identity strong{font-size:16px}
@@ -208,17 +194,9 @@ h3{margin-bottom:5px}
   .identity .chip{font-size:12px;padding:2px 8px}
   .identity .secondary{font-size:13px}
 }
-@container(max-width:495px){
-  .summary{font-size:13px;grid-template-columns:1.18fr 1fr 1fr}
-  .summary button,.completed{padding:14px 13px}
-  .summary strong{font-size:22px}
-  .caption{gap:4px}
-  .caption svg:first-child{display:none}
-  .track{position:absolute;bottom:9px;left:13px;right:13px;height:3px}
-}
 @container(max-width:365px){
-  .summary button,.completed{padding:14px 10px}
-  .caption svg{display:none}
+  .tabs{gap:2px}
+  .tabs button{padding-inline:6px}
 }
 @container(max-width:310px){
   .identity .room{text-align:left;grid-column:1/-1}
@@ -230,15 +208,8 @@ h3{margin-bottom:5px}
   .add svg{display:none}
 }
 @media(prefers-reduced-motion:no-preference){
-  .track i{animation:unfold .5s cubic-bezier(.22,.66,.22,1);transform-origin:left;transition:width .3s}
-  .summary button,.tabs button,.person .add{transition:background-color .18s,color .18s,transform .2s}
+  .tabs button,.person .add{transition:background-color .18s,color .18s,transform .2s}
   .person .add:hover{transform:translateY(-1px)}
   .person .add:active{transform:scale(.98)}
-  @keyframes unfold{from{transform:scaleX(0)}}
-}
-@media(max-height:520px) and (orientation:landscape){
-  .summary button,.completed{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:10px 16px}
-  .summary strong{font-size:19px}
-  .track,.caption svg:nth-child(2){display:none}
 }
 </style>

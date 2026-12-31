@@ -5,9 +5,9 @@ import { strict as assert } from 'node:assert'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../../',import.meta.url))
-const output = root+'.local/'+(process.env.XH_PERF_RUN==='yes'?'perf':'v04')+'/screens/'
+const output = root+'.local/v05/'+(process.env.XH_PERF_RUN==='yes'?'perf/':'')+'screens/'
 mkdirSync(output,{recursive:true})
-const credentials = Object.fromEntries(readFileSync(process.env.XH_TEST_USERS || root+'.local/users.properties','utf8').trim().split(/\r?\n/).map(v=>v.split('=')))
+const credentials = Object.fromEntries(readFileSync(process.env.XH_TEST_USERS || root+'.local/v05/users.properties','utf8').trim().split(/\r?\n/).map(v=>v.split('=')))
 const base = 'http://127.0.0.1:'+Number(process.env.APP_PORT||18080)
 const browser = await chromium.launch({channel:process.env.BROWSER || 'msedge',headless:true})
 const errors = []

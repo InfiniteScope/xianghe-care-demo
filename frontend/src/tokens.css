@@ -1,0 +1,29 @@
+:root {
+  /* Ivory paper, evergreen ink and copper highlights shared by the five workspaces. */
+  --ink: #153b34;
+  --sub: #536a63;
+  --g: #116550;
+  --strong: #0c4f40;
+  --soft: #e4f3eb;
+  --paper: #fff;
+  --bg: #f4f6f2;
+  --line: #dbe5de;
+  --accent: #99551b;
+  --accent-soft: #fff3dc;
+  --danger: #a23825;
+  --focus: #298469;
+  --side-ink: #113f38;
+  --side-glow: #f4d399;
+  --serif: "Songti SC","STSong","Noto Serif SC","SimSun",serif;
+  --sans: "PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  --ease: cubic-bezier(.22,.74,.24,1);
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --rad: 19px;
+  --gap: 20px;
+  --shadow-sm: 0 1px 2px #14372d04, 0 5px 14px -9px #153b3420;
+  --shadow-md: 0 3px 10px #18362d08, 0 16px 44px -14px #18362d28;
+}
+@media(max-width:600px) {
+  :root { --gap:14px; --rad:16px }
+}

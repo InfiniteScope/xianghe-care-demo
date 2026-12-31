@@ -7,7 +7,7 @@ import { categoryOf } from './categories'
 
 const props = defineProps<{
   records: Care[]; stays: Stay[]; today: string
-  pendingOnly: boolean; admin: boolean; supervisor: boolean
+  pendingOnly: boolean; admin: boolean; supervisor: boolean; intent?: string
 }>()
 defineEmits<{ read: [record: Care] }>()
 const query = ref('')
@@ -19,7 +19,6 @@ const reviewCount = computed(() => props.records.filter(c => c.pending && c.canR
 watch([day, query, scope], () => { limit.value = 20 })
 const filtered = computed(() => props.records.filter(c => {
   if (scope.value === 'review' && !(c.pending && c.canReview)) return false
-  if (props.pendingOnly && !c.pending) return false
   if (day.value && !c.happenedAt.startsWith(day.value)) return false
   const visit = visits.value.get(c.stayId)
   if (scope.value === 'out' && !visit?.dischargedAt) return false
@@ -33,11 +32,16 @@ function reset(next: 'all' | 'review') {
   query.value = ''
   day.value = ''
 }
+// 概览传入的是该次统计的自然日，跨午夜点击也不改用浏览器日期。
+watch(() => props.intent, intent => {
+  reset(intent === 'review' && props.supervisor ? 'review' : 'all')
+  if (intent && /^day:\d{4}-\d{2}-\d{2}$/.test(intent)) day.value = intent.slice(4)
+}, { immediate: true })
 </script>
 
 <template>
   <section class="card record-list">
-    <h2 v-if="pendingOnly">来自长者的核对申请</h2>
+    <h2 v-if="pendingOnly">待我核对的护理记录</h2>
     <div v-if="admin" class="scope" role="group" aria-label="复核状态">
       <button :aria-pressed="scope === 'all'" @click="scope = 'all'">全部记录</button>
       <button :aria-pressed="scope === 'out'" @click="scope = 'out'">已退住</button>
@@ -53,12 +57,16 @@ function reset(next: 'all' | 'review') {
         <button class="link" @click="reset('all')">清除筛选</button>
       </div>
     </div>
-    <p class="secondary count" aria-live="polite">共 {{ filtered.length }} 条{{ pendingOnly ? '待核对记录' : '记录' }} · 按实际护理时间排序</p>
+    <p class="secondary count" aria-live="polite">
+      <span v-if="day">{{ day }} · </span>共 {{ filtered.length }} 条{{ pendingOnly ? '待核对记录' : '记录' }}
+      <span v-if="scope === 'review'"> · 包含退住后的待复核记录</span>
+      <span v-else> · 按实际护理时间排序</span>
+    </p>
     <button v-for="{ c, category, visit } in rows" :key="c.id" class="entry note" @click="$emit('read', c)">
       <span class="dot" :style="{ background: category.bg, color: category.color }"><component :is="category.icon" :size="21"/></span>
       <span class="copy">
         <strong>{{ c.name }} · {{ c.kind }}</strong>
-        <span v-if="c.pending" class="chip amber">{{ supervisor && c.canReview ? '待院方复核' : '待核对' }}</span>
+        <span v-if="c.pending" class="chip amber">{{ c.canReview || (!admin && visit?.nurseId !== c.authorId) ? '待院方复核' : '待核对' }}</span>
         <span class="secondary summary">{{ c.summary }}</span>
       </span>
       <span class="facts">

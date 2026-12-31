@@ -14,6 +14,7 @@ const edit = shallowRef<AccessAction>()
 const invite = shallowRef<Invite>()
 const loading = ref(false)
 const error = ref('')
+const conflict = ref(false)
 const message = ref('')
 const panel = ref<HTMLElement>()
 
@@ -38,6 +39,7 @@ async function focusPanel() {
 }
 
 function open(action?: AccessAction) {
+  conflict.value = false
   edit.value = action
   message.value = ''
   void focusPanel()
@@ -77,13 +79,13 @@ onBeforeUnmount(() => {
       <InviteReceipt :invite="invite" @close="dismiss"/>
     </template>
     <AccessEditor v-else-if="edit && info" :action="edit" :stay="stay" :families="info.families"
-      @busy="emit('busy', $event)" @cancel="open()" @complete="completed"/>
+      @busy="emit('busy', $event)" @cancel="open()" @complete="completed" @conflict="conflict = true; completed($event)"/>
     <template v-else>
       <div class="split nav">
         <button class="link" @click="emit('back')"><ArrowLeft :size="16"/>返回档案</button>
         <button class="link" :disabled="loading" @click="refresh"><RefreshCw :size="15"/>刷新账号</button>
       </div>
-      <p v-if="message" role="status" class="good">{{ message }}</p>
+      <p v-if="message" :role="conflict ? 'alert' : 'status'" :class="conflict ? 'error' : 'good'">{{ message }}</p>
       <p v-if="loading" class="muted" role="status">正在读取账号与授权…</p>
       <p v-else-if="error" class="error" role="alert">{{ error }} <button class="link" @click="refresh">重试</button></p>
       <template v-else-if="info">

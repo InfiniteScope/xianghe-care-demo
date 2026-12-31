@@ -80,6 +80,7 @@ public class HomeService {
         if (stay.dischargedAt()!=null) throw conflict("本次入住已结束");
         if (access.close(actor.siteId(),stay.id(),account,actor.id(),"本人撤回")==0)
             throw conflict("授权已变更，请刷新");
+        access.invalidate(actor.siteId(),stay.personId(),account);
         log.log(actor,"本人撤回共享","入住 "+stay.id()+" · "+(account==null ? "全部家属" : "家属账号 "+account));
     }
 }

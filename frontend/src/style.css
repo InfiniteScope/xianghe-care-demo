@@ -1,4 +1,9 @@
-:root{--ease:cubic-bezier(.22,.74,.24,1);--serif:"Songti SC","STSong","Noto Serif SC","SimSun",serif;--bg:#f3f6f2;--ink:#19382f;--sub:#586d65;--g:#12634e;--strong:#10543f;--soft:#e8f4ed;--line:#dce6df;--paper:white;--rad:21px;--gap:20px;color:var(--ink);background:var(--bg);font:16px/1.55 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;font-variant-numeric:tabular-nums;-webkit-text-size-adjust:100%}
+@import './tokens.css';
+
+:root{color:var(--ink);background:var(--bg);font:16px/1.55 var(--sans);font-variant-numeric:tabular-nums;-webkit-text-size-adjust:100%}
+html{scroll-padding-block:90px 28px}
+@media(max-width:990px){html{scroll-padding-bottom:calc(108px + env(safe-area-inset-bottom))}}
+@media(max-height:535px) and (orientation:landscape){html{scroll-padding-block:70px 14px}}
 *{box-sizing:border-box}
 body,h1,h2,h3,h4,p,figure,fieldset{margin:0}
 h1,h2,h3,h4{line-height:1.35}
@@ -15,14 +20,14 @@ input:not([type=checkbox]):not([type=radio]),textarea,select{width:100%;border:1
 input[type=checkbox],input[type=radio]{width:19px;height:19px;accent-color:var(--g);flex-shrink:0}
 input::placeholder,textarea::placeholder{color:#718078}
 textarea{resize:vertical}
-:focus-visible{outline:3px solid #379976;outline-offset:3px}
+:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 html:has(dialog[open]){overflow:hidden}
 .btn,.tag,.link{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-weight:600}
-.btn{min-height:46px;background:var(--g);color:white;border-radius:13px;padding:9px 18px;border:1px solid transparent;line-height:1.35}
+.btn{min-height:46px;background:var(--g);color:white;border-radius:var(--radius-md);padding:9px 18px;border:1px solid transparent;line-height:1.35}
 .btn.outline{background:var(--paper);border-color:#b7d4c5;color:var(--g)}
-.btn.danger{background:#ae462f;color:white}
-.card{background:white;padding:20px;border:1px solid var(--line);border-radius:var(--rad);min-width:0;box-shadow:0 2px 4px #1b402704,0 9px 26px -14px #193b3019}
-.tag{border-radius:9px;color:var(--g);background:var(--soft);padding:4px 10px;font-size:14px}
+.btn.danger{background:var(--danger);color:white}
+.card{background:var(--paper);padding:var(--gap);border:1px solid var(--line);border-radius:var(--rad);min-width:0;box-shadow:var(--shadow-sm)}
+.tag{border-radius:var(--radius-sm);color:var(--g);background:var(--soft);padding:4px 10px;font-size:14px}
 .row,.split{display:flex;align-items:center;gap:10px;min-width:0}
 .split{justify-content:space-between;gap:12px}
 .stack,.field{display:grid;gap:16px;min-width:0;grid-template-columns:minmax(0,1fr)}
@@ -30,11 +35,11 @@ html:has(dialog[open]){overflow:hidden}
 .muted,.empty{color:var(--sub)}
 .link{color:var(--g)}
 .empty{text-align:center;padding:32px 12px}
-.error{color:#972f1a;background:#fff2ed;border-radius:12px;padding:12px}
+.error{color:var(--danger);background:#fff2ed;border-radius:12px;padding:12px}
 ::selection{background:#cde7d7;color:#122f26}
 svg.lucide{stroke-width:1.8}
 input,select,textarea{transition:border-color .16s,box-shadow .16s}
-input:not([type=checkbox]):not([type=radio]):focus-visible,select:focus-visible,textarea:focus-visible{border-color:#2d856b;outline:2px solid transparent;box-shadow:0 0 0 4px #21876720}
+input:not([type=checkbox]):not([type=radio]):focus-visible,select:focus-visible,textarea:focus-visible{border-color:#2d856b;outline:2px solid var(--focus);outline-offset:1px;box-shadow:0 0 0 5px #21876719}
 .btn:not(.outline){box-shadow:inset 0 1px 0 #ffffff24,0 3px 7px #15412f13}
 @media(hover:hover){
   .btn:not(:disabled):hover{transform:translateY(-1px);box-shadow:0 5px 14px #173e3021}
@@ -44,5 +49,5 @@ input:not([type=checkbox]):not([type=radio]):focus-visible,select:focus-visible,
 }
 .btn:not(:disabled):active{transform:translateY(1px);box-shadow:none}
 @keyframes appear{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
-@media(max-width:600px){:root{--gap:14px;--rad:18px}.card{padding:16px}h1{font-size:24px}h2{font-size:19px}.btn{padding:9px 13px}}
+@media(max-width:600px){.card{padding:16px}h1{font-size:24px}h2{font-size:19px}.btn{padding:9px 13px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important;scroll-behavior:auto!important}.btn:active,.btn:hover{transform:none!important}dialog::backdrop{animation:none!important}}

@@ -4,7 +4,7 @@ export interface Me { testMode:boolean; id:number; username:string; name:string;
 export type Scope = 'PROFILE'|'CARE'
 export interface Invite {username:string;code:string;expiresAt:string}
 export interface ManagedAccount {id:number;username:string;name:string;role:Role;active:boolean;activated:boolean;supervisor:boolean;lastLoginAt?:string;personId?:number;assigned:number}
-export interface LinkedAccount {resetPending:boolean;id:number;username:string;name:string;active:boolean;activated:boolean;kinship?:string;scope?:Scope;firstInviteIssued?:boolean;firstInviteExpired?:boolean}
+export interface LinkedAccount {accessVersion?:number;resetPending:boolean;id:number;username:string;name:string;active:boolean;activated:boolean;kinship?:string;scope?:Scope;firstInviteIssued?:boolean;firstInviteExpired?:boolean}
 export interface AccessInfo {elder?:LinkedAccount;families:LinkedAccount[]}
 export interface ResidentOption {stayId:number;name:string;kinship:string;scope:Scope}
 export interface Grant {accountId:number;name:string;kinship:string;scope:Scope}
@@ -31,7 +31,7 @@ export interface ResidentPreference {
   stayId:number;favorites:string;avoidances:string;interests:string;habits:string;revision:number;updatedAt?:string
 }
 export interface MealMenu {
-  id:number;date:string;slot:MealSlot;first:string;second:string;closed:boolean;firstCount?:number;secondCount?:number
+  id:number;date:string;slot:MealSlot;first:string;second:string;closed:boolean;sample:boolean;replaceable?:boolean;firstCount?:number;secondCount?:number
 }
 export interface MealBoard {
   today:string;now:string;residents:OutingResident[];menus:MealMenu[]

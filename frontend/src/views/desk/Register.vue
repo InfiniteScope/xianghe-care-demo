@@ -7,7 +7,7 @@ import type { Bed, Staff, Stay } from '../../types'
 import { codeOf, documentPattern, phonePattern, stayCode, today } from './people'
 
 const props = defineProps<{
-  beds: Bed[]; nurses: Staff[]; people: Stay[]; initial: { bedId?: number; person?: Stay }
+  beds: Bed[]; nurses: Staff[]; people: Stay[]; visits: Stay[]; initial: { bedId?: number; person?: Stay }
   loading: boolean; loadError: string
 }>()
 const emit = defineEmits<{ close: [bedId?: number, stayId?: number]; refresh: [] }>()
@@ -30,6 +30,24 @@ const personId = ref(props.initial.person?.personId ?? 0)
 const blank = { name: '', documentNo: '', age: '' as number | '', gender: '女',
   level: '自理', contactName: '', contactPhone: '' }
 const form = reactive({ ...blank })
+// 档案列表只保留每人的最近一次入住，床位日期必须从全部入住单取。
+const exitDays = computed(() => {
+  const byBed = new Map<number, string>()
+  const byDocument = new Map<string, string>()
+  for (const visit of props.visits) {
+    if (!visit.dischargedAt) continue
+    const day = visit.dischargedAt.slice(0, 10)
+    const documentNo = visit.documentNo?.toUpperCase()
+    if (day > (byBed.get(visit.bedId) ?? '')) byBed.set(visit.bedId, day)
+    if (documentNo && day > (byDocument.get(documentNo) ?? '')) byDocument.set(documentNo, day)
+  }
+  return { byBed, byDocument }
+})
+const earliestDay = computed(() => {
+  const bedDay = exitDays.value.byBed.get(bedId.value) ?? ''
+  const personDay = exitDays.value.byDocument.get(form.documentNo.toUpperCase()) ?? ''
+  return bedDay > personDay ? bedDay : personDay
+})
 const matches = computed(() => personId.value ? [] : props.people.filter(p =>
   p.name === form.name || p.documentNo?.toUpperCase() === form.documentNo.toUpperCase()))
 let draft = { ...blank }
@@ -59,6 +77,7 @@ function missing() {
   if (!bed.value || bed.value.room !== room.value) return '请选择床位。'
   if (bed.value.state === 'OCCUPIED') return '这张床已有人入住，请改选空床。'
   if (!admittedOn.value || admittedOn.value > today()) return '请选择今天或之前的入住日期。'
+  if (admittedOn.value < earliestDay.value) return '请核对床位和长者的退住记录，入住日不能早于 ' + earliestDay.value + '。'
   if (!props.nurses.some(n => n.id === nurseId.value)) return '请选择在岗责任护理员。'
   if (!form.name) return '请填写长者姓名。'
   if (!documentPattern.test(form.documentNo)) return '请输入模拟证件号，SIM- 后接 1 至 24 位英文字母、数字或短横线。'
@@ -72,7 +91,7 @@ function missing() {
 }
 
 async function admit() {
-  if (busy.value) return
+  if (busy.value || props.loading || props.loadError) return
   error.value = missing()
   if (error.value) {
     await nextTick()
@@ -135,7 +154,8 @@ async function admit() {
           <p v-else-if="!choices.length" class="error full">暂无空床，可稍后刷新本单。</p>
           <p v-else class="hint full">填单时不占床，先办成者入住。改选空床会同步房号。</p>
           <label class="field">入住日期
-            <input v-model="admittedOn" type="date" :max="today()" :disabled="busy" required>
+            <input v-model="admittedOn" type="date" :min="earliestDay || undefined" :max="today()" :disabled="busy"
+              :aria-describedby="earliestDay ? 'admission-limit' : undefined" required>
           </label>
           <label class="field">责任护理员
             <select v-model.number="nurseId" required :disabled="busy || !nurses.length" aria-label="责任护理员">
@@ -143,6 +163,9 @@ async function admit() {
               <option v-for="n in nurses" :key="n.id" :value="n.id">{{ n.name }}</option>
             </select>
           </label>
+          <p v-if="earliestDay" id="admission-limit" class="hint full">
+            根据床位和长者的退住记录，最早可选 {{ earliestDay }}。办结当天可入住。
+          </p>
           <p v-if="!nurses.length" class="error full">暂无在岗护理员，请联系院方管理员。</p>
         </div>
       </section>
@@ -202,7 +225,7 @@ async function admit() {
       <div class="row buttons">
         <small class="muted">仅填模拟资料</small>
         <button type="button" class="btn outline" :disabled="busy" @click="emit('close')">取消</button>
-        <button type="submit" class="btn" :disabled="busy">{{ busy ? '正在办理…' : '确认入住' }}</button>
+        <button type="submit" class="btn" :disabled="busy || loading || !!loadError">{{ busy ? '正在办理…' : '确认入住' }}</button>
       </div>
     </form>
   </Modal>

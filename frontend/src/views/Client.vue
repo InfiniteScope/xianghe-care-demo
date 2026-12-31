@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { BookHeart, CheckCircle2, ChevronRight, Copy, HeartHandshake, Leaf, LockKeyhole,
+import { BookHeart, CheckCircle2, ChevronRight, CloudOff, Copy, LockKeyhole,
   Phone, RefreshCw, ShieldCheck, Sun, Type, UsersRound } from 'lucide-vue-next'
 import type { Summary as Care, Home, Me, ResidentOption } from '../types'
 import { api, toast } from '../api'
+import { extra, toggleSize } from '../elderText'
 import Modal from '../components/Modal.vue'
 import CareList from './client/CareList.vue'
 import GrantList from './client/GrantList.vue'
 import { familyHome, grantLabel, residentLabel, selectedStays } from './client/familyAccess'
 import WelcomePanel from './client/WelcomePanel.vue'
+import ResidentServices from './client/ResidentServices.vue'
 import GardenSprig from './client/GardenSprig.vue'
 import DayPicker from './client/DayPicker.vue'
 import ResidentCard from './client/ResidentCard.vue'
@@ -16,7 +18,7 @@ import WeekSummary from './client/WeekSummary.vue'
 import { dayLabel, localTime, todayInChina, weekday } from './client/dates'
 
 const props = defineProps<{ me: Me; page: string }>()
-const emit = defineEmits<{ navigate: [page: 'calendar' | 'profile' | 'care-plans'] }>()
+const emit = defineEmits<{ navigate: [page: 'calendar' | 'profile' | 'meals' | 'care-plans' | 'outings'] }>()
 const ResidentPreferences = defineAsyncComponent(() => import('../components/ResidentPreferences.vue'))
 const elder = computed(() => props.me.role === 'elder')
 const home = ref<Home>()
@@ -30,14 +32,7 @@ const revokeTarget = ref<number | 'all'>()
 const targetGrant = computed(() => grants.value.find(item => item.accountId === revokeTarget.value))
 const today = ref(todayInChina())
 const chosen = ref('')
-const day = computed(() => {
-  if (chosen.value) return chosen.value
-  // 今日尚无记录时展示最近有照护的服务日，标题始终标出实际日期。
-  if (props.page === 'home' && !recent.value.length) return home.value?.records[0]?.happenedAt.slice(0, 10) || today.value
-  return today.value
-})
 const listHeading = ref<HTMLElement>()
-const extra = ref(false)
 const loading = ref(false)
 const loadError = ref('')
 const actionError = ref('')
@@ -61,6 +56,19 @@ const grouped = computed(() => {
 })
 const counts = computed(() => new Map(Array.from(grouped.value, ([date, rows]) => [date, rows.length])))
 const recent = computed(() => grouped.value.get(today.value) || [])
+// 首页展示最近有记录的服务日。跨年时带上年份，避免把历史记录误作今天的照护。
+const day = computed(() => {
+  if (chosen.value) return chosen.value
+  if (props.page !== 'home' || recent.value.length) return today.value
+  let latest = ''
+  for (const date of grouped.value.keys()) if (date > latest) latest = date
+  return latest || today.value
+})
+const dayTitle = computed(() => {
+  if (day.value === today.value) return '今日照护'
+  const year = day.value.slice(0, 4)
+  return (year === today.value.slice(0, 4) ? '' : year + '年') + dayLabel(day.value) + '的照护'
+})
 const shown = computed(() => grouped.value.get(day.value) || [])
 const modalTitle = computed(() => {
   switch (panel.value) {
@@ -71,12 +79,6 @@ const modalTitle = computed(() => {
     default: return '联系前台'
   }
 })
-
-function toggleSize() {
-  extra.value = !extra.value
-  try { localStorage.setItem('xianghe.extraText', String(extra.value)) } catch { /* 本次页面内生效 */ }
-  toast(extra.value ? '已使用特大字' : '已使用大字')
-}
 
 function closePanel() {
   panel.value = undefined
@@ -201,7 +203,6 @@ async function checkAccess() {
 }
 
 onMounted(() => {
-  try { extra.value = localStorage.getItem('xianghe.extraText') === 'true' } catch { /* 默认大字 */ }
   void refresh()
   document.addEventListener('visibilitychange', onVisibilityChange)
   if (!elder.value) permissionsTimer=window.setInterval(checkAccess,5000)
@@ -256,7 +257,7 @@ async function copyPhone() {
 
 <template>
   <div class="client" :class="{ elder, extra: elder && extra }">
-    <div v-if="elder" class="tools">
+    <div v-if="elder && (page !== 'home' || !stay)" class="tools">
       <span class="date"><Sun :size="22" aria-hidden="true"/>{{ dayLabel(today) }} <span>星期{{ weekday(today) }}</span></span>
       <button :aria-pressed="extra" aria-label="切换特大字" @click="toggleSize">
         <Type :size="21" aria-hidden="true"/>{{ extra ? '切回大字' : '特大字' }}
@@ -271,9 +272,14 @@ async function copyPhone() {
         </option>
       </select>
     </div>
-    <section v-if="loadError" class="card message">
+    <section v-if="loadError" class="card message" :aria-busy="loading">
+      <span class="emblem"><CloudOff :size="33" aria-hidden="true"/></span>
+      <h1>暂时无法读取信息</h1>
       <p role="alert">{{ loadError }}</p>
-      <button class="btn outline" :disabled="loading" @click="refresh"><RefreshCw :size="19"/>重新加载</button>
+      <div class="row">
+        <button class="btn" :disabled="loading" @click="refresh"><RefreshCw :size="19"/>{{ loading ? '正在加载…' : '重新加载' }}</button>
+        <button class="btn outline" @click="panel='contact'"><Phone :size="19"/>联系前台</button>
+      </div>
     </section>
     <p v-else-if="!home" class="message" role="status">正在读取信息…</p>
     <section v-else-if="!stay" class="card message">
@@ -293,12 +299,9 @@ async function copyPhone() {
     <template v-else>
       <template v-if="page === 'home'">
         <WelcomePanel :name="stay.name" :elder="elder" :today="today" :count="recent.length" :profile-only="profileOnly"
-                      :latest="recent.length ? localTime(recent[0].happenedAt) : undefined" @contact="panel='contact'"/>
-        <div v-if="elder" role="group" class="shortcuts" aria-label="常用操作">
-          <button @click="emit('navigate', 'profile')"><Leaf/>我的喜好<ChevronRight/></button>
-          <button aria-label="选择或续费护理套餐" @click="emit('navigate', 'care-plans')"><HeartHandshake/>护理套餐<ChevronRight/></button>
-          <button @click="panel='share'"><ShieldCheck/>家属授权<ChevronRight/></button>
-        </div>
+                      :latest="recent.length ? localTime(recent[0].happenedAt) : undefined"
+                      @contact="panel='contact'" @share="panel='share'" @permissions="emit('navigate','profile')"/>
+        <ResidentServices v-if="elder" @navigate="emit('navigate', $event)"/>
       </template>
       <template v-if="page === 'calendar'">
         <div class="split heading">
@@ -332,12 +335,16 @@ async function copyPhone() {
         <section :class="{ card: !elder, timeline: !elder }">
           <div class="split list-title">
             <h2 ref="listHeading" tabindex="-1" aria-live="polite">
-              {{ day === today ? '今日照护' : dayLabel(day) + '的照护' }}
-              <small v-if="!elder">{{ shown.length }} 条</small>
+              {{ dayTitle }}
+              <small v-if="page === 'home' && !chosen && day !== today">最近有记录的一天</small>
+              <small v-else-if="!elder">{{ shown.length }} 条</small>
             </h2>
-            <button v-if="page === 'home' && !elder" class="link" @click="emit('navigate', 'calendar')">全部记录<ChevronRight :size="16"/></button>
+            <button v-if="page === 'home'" class="link" @click="emit('navigate', 'calendar')">
+              {{ elder ? '查看往日记录' : '全部记录' }}<ChevronRight :size="18"/>
+            </button>
           </div>
-          <CareList :key="day" :elder="elder" :today="day === today" :items="shown" @detail="openRecord"/>
+          <CareList :key="day" :elder="elder" :today="day === today" :items="shown"
+                    :awaiting-records="page === 'home' && !home.records.length" @detail="openRecord"/>
         </section>
         <aside v-if="page === 'home' && !elder">
           <ResidentCard :stay="stay" :today="today" compact @navigate="emit('navigate', $event)"/>
@@ -387,9 +394,8 @@ async function copyPhone() {
 
 <style scoped>
 .client {
-  --size:16px; --client-radius:23px; --pad:25px;
-  --client-shadow:0 2px 3px #0e412703,0 6px 24px #16391e06;
-  --client-serif:"Songti SC","STSong","Noto Serif SC","Source Han Serif SC","SimSun",serif;
+  --size:16px; --client-radius:var(--rad); --pad:25px;
+  --client-shadow:var(--shadow-sm);
   font-size:var(--size); line-height:1.55; color:var(--ink); container-type:inline-size;
   display:grid; gap:var(--gap); grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere;
 }
@@ -401,8 +407,8 @@ async function copyPhone() {
 .elder :deep(dialog .close) { width:50px; height:50px }
 .elder :deep(dialog h2) { font-size:calc(var(--size) * 1.1) }
 .client :deep(.link) { display:inline-flex; align-items:center; gap:2px; min-height:44px; padding:0; color:var(--g); font-size:15px }
-.client :deep(.card),.shortcuts {
-  border-radius:var(--client-radius); border:1px solid #dfe8e1; background:var(--paper); box-shadow:var(--client-shadow);
+.client :deep(.card) {
+  border-radius:var(--client-radius); border:1px solid var(--line); background:var(--paper); box-shadow:var(--client-shadow);
 }
 h1 { font-size:1.72em }
 h2 { font-size:1.3em }
@@ -427,18 +433,6 @@ h3 { font-size:1.18em }
 }
 .date { font-size:.95em; font-weight:600; color:#324e3e; flex-wrap:wrap; gap:4px 9px }
 .date svg { color:#bd7015 }
-.shortcuts { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding:9px }
-.shortcuts button {
-  position:relative; display:flex; align-items:center; gap:16px; text-align:left;
-  font-size:1.05em; line-height:1.3; font-weight:620; color:var(--ink); padding:12px 24px; border-radius:16px;
-}
-.shortcuts button + button::before {
-  content:""; position:absolute; width:1px; inset:16% auto 16% 0; background:#e2e9e1;
-}
-.shortcuts svg:first-child { padding:10px; width:48px; height:48px; border-radius:17px; color:var(--g); background:#e3f2e9 }
-.shortcuts svg:last-child { width:20px; color:#688d79; margin-left:auto }
-.shortcuts button:nth-child(2) svg:first-child { color:#a3600d; background:#fff3da }
-.shortcuts button:nth-child(3) svg:first-child { color:#256990; background:#e7f2f7 }
 .profile,.columns,aside { display:grid; gap:var(--gap); align-items:start; grid-template-columns:minmax(0,1fr) }
 .profile { grid-template-columns:repeat(2,minmax(0,1fr)) }
 .columns.two { grid-template-columns:minmax(0,1.86fr) minmax(317px,1fr) }
@@ -449,6 +443,10 @@ h3 { font-size:1.18em }
 }
 .list-title h2:focus { outline:none }
 .list-title small { font-size:15px; font-weight:500; color:var(--sub); padding-left:12px; border-left:1px solid #dce5df; letter-spacing:0 }
+.elder .list-title { gap:4px 14px }
+.elder .list-title h2 { font-size:1.2em }
+.elder .list-title small { font-size:.75em }
+.elder .list-title .link { font-size:.95em }
 .grant { padding:var(--pad); display:grid; grid-template-columns:minmax(0,1fr); gap:19px }
 .grant h2 { padding-bottom:18px; border-bottom:1px solid var(--line) }
 .grant h2 svg,.grant p svg { color:var(--g) }
@@ -464,14 +462,10 @@ h3 { font-size:1.18em }
 @container(max-width:840px) {
   .columns.two { grid-template-columns:minmax(0,1fr) }
   aside { grid-template-columns:repeat(2,minmax(0,1fr)) }
-  .shortcuts button { padding:10px 14px; gap:10px }
-  .shortcuts svg:last-child { display:none }
 }
 @container(max-width:670px) {
   .profile,aside { grid-template-columns:minmax(0,1fr) }
   .restricted .grant { order:-1 }
-  .shortcuts { padding:7px 4px }
-  .shortcuts button { flex-direction:column; align-items:center; justify-content:center; font-size:1em; text-align:center; padding:7px 2px; gap:8px }
   .timeline { padding:10px var(--pad) 5px }
   .heading h1 { font-size:1.33em }
 }
@@ -480,12 +474,11 @@ h3 { font-size:1.18em }
   .resident-switch label svg { display:none }
   .resident-switch select { padding-inline:7px }
   .heading .btn { padding-inline:11px }
-  .shortcuts button { font-size:clamp(18px,5cqi,20px) }
   .tools .date { font-size:17px }
   .tools { gap:4px }
   .tools button { white-space:nowrap; padding-inline:12px; gap:5px }
-  .shortcuts svg:first-child { width:44px; height:44px; padding:9px }
-  .extra .shortcuts button { font-size:22px }
+  .elder .list-title h2:has(small) { display:grid; gap:2px; font-size:1.06em }
+  .elder .list-title small { border:0; padding:0; font-size:.84em }
   .list-title h2 { gap:8px }
   .list-title small { padding-left:8px; font-size:14px }
 }
@@ -493,7 +486,6 @@ h3 { font-size:1.18em }
   .tools .date svg { display:none }
   .tools .date { gap:5px }
   .tools button { padding-inline:10px }
-  .extra .shortcuts button { font-size:20px }
   .list-title h2 { font-size:1.13em }
 }
 @media(max-width:700px) {
@@ -502,20 +494,18 @@ h3 { font-size:1.18em }
 @media(orientation:landscape) and (max-height:535px) {
   .client { --gap:14px }
   .tools { margin-block:-8px -6px }
-  .shortcuts button { padding-block:2px }
 }
 @media(hover:hover) {
-  .tools button:hover,.shortcuts button:hover { background:#f0f7f3; filter:none }
+  .tools button:hover { background:var(--soft); filter:none }
 }
 @media(prefers-reduced-motion:no-preference) {
-  .client :deep(.btn),.tools button,.shortcuts button { transition:background-color .22s,box-shadow .22s,transform .2s }
-  .client :deep(.btn:active),.tools button:active,.shortcuts button:active { transform:scale(.98) }
-  .client :deep(.link svg),.shortcuts svg { transition:transform .22s }
-  .columns,.profile,.shortcuts,.grant { animation:enter .32s cubic-bezier(.2,.74,.25,1) }
+  .client :deep(.btn),.tools button { transition:background-color .22s,box-shadow .22s,transform .2s }
+  .client :deep(.btn:active),.tools button:active { transform:scale(.98) }
+  .client :deep(.link svg) { transition:transform .22s }
+  .columns,.profile,.grant { animation:enter .32s var(--ease) }
   @keyframes enter { from { opacity:.58; transform:translateY(7px) } }
   @media(hover:hover) {
     .client :deep(.link:hover svg) { transform:translateX(2px) }
-    .shortcuts button:hover svg:first-child { transform:translateY(-2px) }
   }
 }
 </style>

@@ -16,7 +16,7 @@ watch([type, query], () => { limit.value = 20 })
 </script>
 
 <template>
-  <section class="card log">
+  <section class="card log" :class="{ preview }">
     <div class="staff-tools" v-if="preview">
       <h2>近期操作</h2><button class="link" @click="$emit('more')">查看更多<ChevronRight :size="16"/></button>
     </div>
@@ -30,6 +30,9 @@ watch([type, query], () => { limit.value = 20 })
       </label>
     </div>
     <p v-if="!preview && events.length >= 300" class="secondary">当前可查询最近 300 条操作。</p>
+    <div v-if="entries.length" class="headings secondary" aria-hidden="true">
+      <span>操作</span><span>内容</span><span>经办人</span><span>时间</span>
+    </div>
     <article class="entry" v-for="e in entries.slice(0, limit)" :key="e.id">
       <span class="chip" :class="{ amber: e.action.includes('退住') || e.action.includes('停用') }">{{ e.action }}</span>
       <span class="details">{{ e.detail }}</span>
@@ -44,9 +47,16 @@ watch([type, query], () => { limit.value = 20 })
 <style scoped>
 .log{container-type:inline-size}
 select{max-width:180px}
-.entry{display:grid;gap:14px;align-items:center;grid-template-columns:140px minmax(0,1fr) 85px auto}
+.preview h2{font-size:19px}
+.preview .link{font-size:14px;gap:2px}
+.headings,.entry{display:grid;gap:14px;align-items:center;grid-template-columns:140px minmax(0,1fr) 90px 145px}
+.headings{background:var(--bg);border-radius:var(--radius-sm);padding:8px 10px;margin-inline:-10px}
+.headings+.entry{border-top:0}
+.log .entry{font-size:15px;padding-block:13px}
+.log .entry:last-child{padding-bottom:0}
 .entry .chip{justify-self:start;white-space:normal}
 @container(max-width:660px){
+  .headings{display:none}
   .entry{grid-template-columns:1fr auto;gap:8px}
   .entry .details{grid-column:1/-1;grid-row:2}
   .entry span.secondary{grid-column:2;grid-row:1}

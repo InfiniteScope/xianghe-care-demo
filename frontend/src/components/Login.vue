@@ -27,6 +27,10 @@ const password = ref('')
 const pending = ref(false)
 const error = ref('')
 const show = ref(false)
+const capsLock = ref(false)
+function checkCaps(event:KeyboardEvent) {
+  capsLock.value=event.getModifierState('CapsLock')
+}
 async function submit() {
   if (pending.value) return
   pending.value = true
@@ -36,6 +40,8 @@ async function submit() {
   } catch(e) {
     error.value = (e as Error).message
     password.value = ''
+    show.value = false
+    nextTick(()=>passwordInput.value?.focus())
   } finally {
     pending.value = false
   }
@@ -47,11 +53,11 @@ async function submit() {
       <source media="(max-width:900px)" srcset="../assets/lakeside-small.webp"/>
       <img src="../assets/lakeside.webp" width="1496" height="842" alt="" fetchpriority="high"/>
     </picture>
-    <form aria-label="祥和颐养中心登录" @submit.prevent="submit">
+    <form aria-label="祥和颐养中心登录" :aria-busy="pending" @submit.prevent="submit">
       <div class="brand row"><img width="36" height="36" src="/leaf.svg" alt=""/>祥和颐养中心</div>
       <div class="greeting">
         <h1 id="welcome">欢迎回家</h1>
-        <p>长者、家属与工作人员请使用各自的账号</p>
+        <p>长者、家属和工作人员请使用本人账号</p>
       </div>
       <div class="field">
         <div class="split"><label for="username">账号</label><button type="button" class="link activate" :disabled="pending" aria-haspopup="dialog" @click="start('register')">首次注册</button></div>
@@ -62,10 +68,11 @@ async function submit() {
         </span>
       </div>
       <div class="field">
-        <div class="split"><label for="password">密码</label><button type="button" class="link activate" :disabled="pending" aria-haspopup="dialog" @click="start('reset')">忘记密码</button></div>
+        <div class="split"><label for="password">密码</label><span class="caps" role="status" v-if="capsLock">大写已开启</span><button type="button" class="link activate" :disabled="pending" aria-haspopup="dialog" @click="start('reset')">忘记密码</button></div>
         <span class="control">
           <KeyRound :size="21" aria-hidden="true"/>
           <input id="password" ref="passwordInput" name="password" v-model="password" :type="show?'text':'password'"
+            @keydown="checkCaps" @keyup="checkCaps" @blur="capsLock=false"
             placeholder="请输入密码" autocomplete="current-password" required maxlength="64"/>
           <button class="show" type="button" :aria-label="show?'隐藏密码':'显示密码'" :aria-pressed="show" @click="show=!show">
             <EyeOff v-if="show" :size="21"/><Eye v-else :size="21"/>
@@ -83,6 +90,12 @@ async function submit() {
   <PasswordDialog v-if="action" :reset="action==='reset'" :username="username" @close="action=undefined" @done="activated"/>
 </template>
 <style scoped>
+.caps{font-size:13px;color:var(--accent)}
+form:focus-within{box-shadow:0 24px 84px -24px #153e3266,0 3px 16px #6145150d}
+.brand img{border-radius:14px;padding:2px}
+.caption{border-top:1px solid var(--line);padding-top:15px}
+@media(max-height:710px){.caption{padding-top:4px;border:0}}
+
 .activate{font-size:15px;min-height:40px;margin:-8px 0;padding-inline:6px}
 .activate:hover{text-decoration:underline;text-underline-offset:.25em}
 .entry{
@@ -98,14 +111,14 @@ form{
   width:min(448px,100%);display:grid;grid-template-columns:minmax(0,1fr);gap:19px;
   border-radius:30px;padding:34px 44px 28px;
   border:1px solid #ffffffed;
-  background:linear-gradient(147deg,#fffdf6fa 12%,#fffffbf5 78%,#f5f7ebfa);
+  background:linear-gradient(147deg,#fffefafa 12%,#fffffffa 78%,#f9f9f0fa);
   box-shadow:0 22px 70px -20px #1d402d54,0 3px 12px #6145150d;
 }
 .brand,.caption{justify-content:center}
 .brand{gap:7px;font:800 19px/1.5 var(--serif);color:#16523d;letter-spacing:.07em}
 .greeting{text-align:center;margin:2px 0 6px}
 h1{display:flex;align-items:center;justify-content:center;gap:15px;font:800 38px/1.35 var(--serif);letter-spacing:.075em;color:#103f32}
-h1::before,h1::after{content:"";width:34px;height:1px;background:linear-gradient(90deg,transparent,#c28c45)}
+h1::before,h1::after{content:"";width:34px;height:1px;background:linear-gradient(90deg,transparent,#b68243)}
 h1::after{transform:scaleX(-1)}
 .greeting p{margin-top:8px;color:#53675e;font-size:15px;text-wrap:balance}
 .field{gap:7px;font-weight:620;font-size:16px;color:#244a3c}

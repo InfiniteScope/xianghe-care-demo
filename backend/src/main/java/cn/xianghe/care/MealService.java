@@ -16,12 +16,13 @@ import static cn.xianghe.common.BizException.*;
 public class MealService {
     public record Publication(@NotNull LocalDate date,
                               @NotNull @Pattern(regexp="BREAKFAST|LUNCH|DINNER") String slot,
-                              @NotBlank @Size(max=80) String first, @NotBlank @Size(max=80) String second) {}
+                              @NotBlank @Size(max=80) String first, @NotBlank @Size(max=80) String second,
+                              @Positive Long sampleId) {}
     public record Order(@Positive long stayId, @Positive long menuId,
                         @NotNull @Pattern(regexp="FIRST|SECOND|CANCEL") String choice,
-                        @NotNull @Pattern(regexp="FIRST|SECOND|NONE") String previous) {}
+                        @NotNull @Pattern(regexp="FIRST|SECOND|NONE") String previous, @NotNull Boolean sample) {}
     public record Menu(long id, LocalDate date, String slot, String first, String second,
-                       boolean closed, Long firstCount, Long secondCount) {}
+                       boolean closed, boolean sample, Boolean replaceable, Long firstCount, Long secondCount) {}
     public record Week(LocalDate today, LocalDateTime now, List<MealMapper.Resident> residents,
                        List<Menu> menus, List<MealMapper.Selection> orders) {}
 
@@ -69,7 +70,8 @@ public class MealService {
         var menus = meals.menus(site, today, end).stream().map(row -> {
             var counts = totals.get(row.id());
             boolean closed = !now.isBefore(deadline(row.date(), row.slot()));
-            return new Menu(row.id(), row.date(), row.slot(), row.first(), row.second(), closed,
+            return new Menu(row.id(), row.date(), row.slot(), row.first(), row.second(), closed, row.sample(),
+                    admin ? row.sample() && !closed && counts == null : null,
                     admin ? (counts == null ? 0L : counts.firstCount()) : null,
                     admin ? (counts == null ? 0L : counts.secondCount()) : null);
         }).toList();
@@ -83,12 +85,28 @@ public class MealService {
                 meals.orders(site, nurse, person, today, end));
     }
 
-    @Transactional
+    @Transactional(isolation=Isolation.READ_COMMITTED)
     public void publish(Actor actor, Publication input) {
         actor.require("admin");
         String first = input.first().strip(), second = input.second().strip();
         if (first.isEmpty() || second.isEmpty()) throw invalid("请填写两套餐食");
         if (first.equalsIgnoreCase(second)) throw invalid("请提供两套不同的餐食");
+        if (input.sampleId() != null) {
+            // 与选餐时的共享锁互斥。旧页面不能把已经选定的菜品换掉。
+            long site = actor.siteId();
+            var menu = meals.lockForPublication(site, input.sampleId());
+            if (menu == null) throw missing();
+            if (!menu.sample() || !menu.date().equals(input.date()) || !menu.slot().equals(input.slot())) {
+                throw conflict("菜单已变化，请刷新后核对");
+            }
+            requireOpen(menu.date(), menu.slot(), stays.now());
+            if (meals.hasOrders(site, menu.id())) throw conflict("已有订餐记录，不能替换本餐");
+            if (meals.replaceSample(site, menu.id(), first, second, actor.id()) != 1) {
+                throw conflict("菜单已变化，请刷新后核对");
+            }
+            log.log(actor, "发布菜单", menu.date() + " · " + menu.slot() + " · 替换示例 " + menu.id());
+            return;
+        }
         requireOpen(input.date(), input.slot(), stays.now());
         try {
             meals.publish(actor.siteId(), input.date(), input.slot(), first, second, actor.id());
@@ -111,6 +129,9 @@ public class MealService {
 
         var menu = meals.lockMenu(site, menuId);
         if (menu == null) throw missing();
+        if (menu.sample() != input.sample()) {
+            throw conflict("餐食已更新，请刷新后重新选择");
+        }
         String current = meals.lockChoice(site, stayId, menuId);
         requireOpen(menu.date(), menu.slot(), stays.now());
         if (!input.previous().equals(current == null ? "NONE" : current)) {

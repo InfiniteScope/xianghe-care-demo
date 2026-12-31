@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ArrowRight, CalendarDays, CircleAlert, Footprints, Plus, RefreshCw, Search, Type } from 'lucide-vue-next'
 import { api, RequestError, toast } from '../api'
+import { extra, toggleSize } from '../elderText'
 import type { Me, Outing, OutingBoard } from '../types'
 import Modal from '../components/Modal.vue'
 import { displayTime, stayCode } from './desk/people'
@@ -20,7 +21,6 @@ const notices: Record<Action, string> = {
   CANCEL:'取消后如需外出，请重新申请。'
 }
 const board = ref<OutingBoard>()
-const extra = ref(false)
 const error = ref('')
 const saving = ref(false)
 const loading = ref(false)
@@ -56,10 +56,6 @@ function permitted(o: Outing): Action[] {
   if (props.me.role === 'desk' && o.state === 'APPROVED' && !expired(o)) return ['LEAVE','CANCEL']
   if (mayApply.value && (o.state === 'PENDING' || o.state === 'APPROVED')) return ['CANCEL']
   return []
-}
-function toggleSize() {
-  extra.value = !extra.value
-  try { localStorage.setItem('xianghe.extraText', String(extra.value)) } catch { /* 仅本页生效 */ }
 }
 
 function resetDialog() {
@@ -165,9 +161,6 @@ function visibility() {
   } else void refresh()
 }
 onMounted(() => {
-  if (elder.value) {
-    try { extra.value = localStorage.getItem('xianghe.extraText') === 'true' } catch { /* 默认大字 */ }
-  }
   void refresh()
   interval = window.setInterval(refresh, 30000)
   document.addEventListener('visibilitychange', visibility)
@@ -180,7 +173,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="outings stack" :class="{elder, extra}">
+  <section class="outings stack" :class="{elder, extra:elder && extra}">
     <div class="split top">
       <h1>外出登记</h1>
       <div class="row tools">

@@ -5,14 +5,14 @@ server:
     session:
       timeout: 30m
       cookie:
-        name: XHSESSION
+        name: XHSESSION05
         same-site: strict
         http-only: true
   compression:
     enabled: true
 spring:
   datasource:
-    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/${DB_NAME:xianghe}?connectionTimeZone=%2B08:00&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/${DB_NAME:}?connectionTimeZone=%2B08:00&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8
     username: ${DB_USER:xianghe}
     password: ${DB_PASSWORD}
     hikari:

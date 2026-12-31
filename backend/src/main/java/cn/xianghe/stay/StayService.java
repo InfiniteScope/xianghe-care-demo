@@ -74,14 +74,17 @@ public class StayService {
                 throw invalid("模拟证件与原档案不符，请核对姓名和性别");
             }
         }
-        // 历史补录按日开始，当日办理使用数据库时钟，同日再住不得早于上次办结。
+        // 以办结时刻为界。同日复床或换床再住时，取人、床两者较晚的办结时刻。
         if (input.admittedOn().getYear()<1000) throw invalid("请核对入住日");
         var now = stays.now();
         var start = input.admittedOn().equals(now.toLocalDate()) ? now : input.admittedOn().atStartOfDay();
         if (start.isAfter(now)) throw invalid("入住日不能晚于今天");
         var last = stays.lastExit(site,person);
+        var bedExit = stays.lastBedExit(site,input.bedId());
+        if (bedExit != null && (last == null || bedExit.isAfter(last))) last = bedExit;
         if (last != null && start.isBefore(last)) {
-            if (input.admittedOn().isBefore(last.toLocalDate())) throw invalid("入住日早于上次退住办结日");
+            if (input.admittedOn().isBefore(last.toLocalDate()))
+                throw invalid("请核对床位和长者的退住记录，入住日不能早于 " + last.toLocalDate());
             start=last;
         }
         stays.create(site, person, actor.id(), start, input.contactName().strip(), input);
@@ -99,12 +102,17 @@ public class StayService {
         return stay;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void discharge(Actor actor, long id, Checkout input) {
         actor.require("desk");
         long site = actor.siteId();
         var stay = lockActive(site, id);
         input.verify(stay.admittedAt().toLocalDate(), stays.now().toLocalDate());
+        // 外出和护理也先锁同一入住单。拿到锁后读取最新状态，按实际护理时刻核对搬离日。
+        if (stays.isAway(site,id))
+            throw conflict("外出单尚未登记返院。已返院请按实登记，仍未归请先处理未归情况");
+        if (stays.hasCareSince(site,id,input.movedOutOn().plusDays(1).atStartOfDay()))
+            throw conflict("搬离日之后仍有护理记录，请核对实际搬离日期和护理发生时间");
         for (var row : input.differences()) stays.difference(site,id,row);
         if (stays.discharge(site,id,actor.id(),input.movedOutOn()) != 1) throw conflict("请重新核对入住状态");
         access.close(site,id,null,actor.id(),"退住");

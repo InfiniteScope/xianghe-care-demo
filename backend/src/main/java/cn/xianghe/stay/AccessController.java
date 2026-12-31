@@ -11,7 +11,8 @@ import org.springframework.web.bind.annotation.*;
 public class AccessController {
     record Elder(@NotBlank @Pattern(regexp=CredentialService.USERNAME) String username,@NotNull @AssertTrue Boolean verified) {}
     record Checked(@NotNull @AssertTrue Boolean verified) {}
-    record Scope(@NotBlank @Pattern(regexp="PROFILE|CARE|NONE") String scope,@NotNull @AssertTrue Boolean verified) {}
+    record Unlink(@NotNull @PositiveOrZero Long accessVersion,@NotNull @AssertTrue Boolean verified) {}
+    record Scope(@NotNull @PositiveOrZero Long accessVersion,@NotBlank @Pattern(regexp="PROFILE|CARE|NONE") String scope,@NotNull @AssertTrue Boolean verified) {}
     private final AccessService service;
     public AccessController(AccessService service) { this.service=service; }
 
@@ -40,14 +41,14 @@ public class AccessController {
     @PostMapping("/access/{account}")
     Api<Void> change(@RequestAttribute Actor actor,@PathVariable long id,@PathVariable long account,
                      @Valid @RequestBody Scope data) {
-        service.change(actor,id,account,data.scope(),false);
+        service.change(actor,id,account,data.scope(),false,data.accessVersion());
         return Api.done();
     }
 
     @PostMapping("/access/{account}/unlink")
     Api<Void> unlink(@RequestAttribute Actor actor,@PathVariable long id,@PathVariable long account,
-                     @Valid @RequestBody Checked data) {
-        service.change(actor,id,account,"NONE",true);
+                     @Valid @RequestBody Unlink data) {
+        service.change(actor,id,account,"NONE",true,data.accessVersion());
         return Api.done();
     }
 }

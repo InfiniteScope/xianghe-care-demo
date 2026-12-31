@@ -51,6 +51,8 @@ known_hosts
 /AGENTS.md
 /CONSTITUTION.md
 /docs/*
+!/docs/production-readiness.md
+!/docs/design-system.md
 !/docs/一期实施/
 /docs/一期实施/*
 !/docs/一期实施/部署说明.md

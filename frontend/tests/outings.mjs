@@ -12,7 +12,7 @@ const users = Object.fromEntries(readFileSync(process.env.XH_TEST_USERS, 'utf8')
     const split = line.indexOf('=')
     return [line.slice(0, split), line.slice(split + 1)]
   }))
-const out = fileURLToPath(new URL('../../.local/v04/screens/', import.meta.url))
+const out = fileURLToPath(new URL('../../.local/v05/screens/', import.meta.url))
 mkdirSync(out, {recursive:true})
 const browser = await chromium.launch({channel:process.env.BROWSER || 'msedge', headless:true})
 const errors = []

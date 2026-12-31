@@ -65,6 +65,9 @@ public interface StayMapper {
     @Select("SELECT MAX(discharged_at) FROM stay WHERE site_id=#{site} AND person_id=#{id}")
     LocalDateTime lastExit(long site, long id);
 
+    @Select("SELECT MAX(discharged_at) FROM stay WHERE site_id=#{site} AND bed_id=#{bed}")
+    LocalDateTime lastBedExit(long site, long bed);
+
     @Select("SELECT NOW()")
     LocalDateTime now();
 
@@ -87,6 +90,15 @@ public interface StayMapper {
                #{contact},#{input.contactPhone},#{input.age},#{input.level})
         """)
     void create(long site, long person, long actor, LocalDateTime time, String contact, StayService.Admission input);
+
+    @Select("""
+        SELECT EXISTS(SELECT 1 FROM care_record
+            WHERE site_id=#{site} AND stay_id=#{id} AND happened_at >= #{from})
+        """)
+    boolean hasCareSince(long site, long id, LocalDateTime from);
+
+    @Select("SELECT EXISTS(SELECT 1 FROM outing WHERE site_id=#{site} AND open_stay=#{id} AND state='AWAY')")
+    boolean isAway(long site, long id);
 
     @Update("""
         UPDATE stay SET discharged_at=NOW(),settled_at=NOW(),discharged_by=#{actor},moved_out_on=#{day},shared=FALSE

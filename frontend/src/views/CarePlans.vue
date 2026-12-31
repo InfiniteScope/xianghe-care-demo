@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { CalendarDays, Check, CircleCheck, HeartHandshake, RefreshCw, Search, Sprout, Sun, Type } from 'lucide-vue-next'
 import { api, toast } from '../api'
+import { extra, toggleSize } from '../elderText'
 import type { Me, CarePlan, PlanAction, PlanResident, PlanBoard } from '../types'
 import Modal from '../components/Modal.vue'
 import GardenSprig from './client/GardenSprig.vue'
@@ -11,7 +12,6 @@ import PlanHistory from './plans/PlanHistory.vue'
 
 const props = defineProps<{ me:Me }>()
 const elder = computed(()=>props.me.role==='elder')
-const extra = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
@@ -76,11 +76,6 @@ function select(plan:CarePlan) {
   }
 }
 
-function toggleSize() {
-  extra.value = !extra.value
-  try { localStorage.setItem('xianghe.extraText',String(extra.value)) } catch { /* 仅本页生效 */ }
-}
-
 let disposed = false
 async function refresh() {
   if (disposed || loading.value || saving.value || choice.value) return
@@ -128,7 +123,6 @@ function checkVisible() {
 }
 let timer:number
 onMounted(()=>{
-  try { extra.value = localStorage.getItem('xianghe.extraText')==='true' } catch { /* 默认大字 */ }
   void refresh()
   timer = window.setInterval(checkVisible,30000)
   document.addEventListener('visibilitychange',checkVisible)
@@ -146,7 +140,7 @@ onUnmounted(()=>{
       <h1>护理套餐</h1>
       <div class="row">
         <button v-if="elder" class="link" :aria-pressed="extra" aria-label="切换特大字" @click="toggleSize">
-          <Type :size="18"/>{{ extra?'大字':'特大字' }}
+          <Type :size="18"/>{{ extra?'切回大字':'特大字' }}
         </button>
         <button class="btn outline" :disabled="loading||saving" @click="refresh"><RefreshCw :size="17"/>刷新</button>
       </div>
@@ -270,8 +264,9 @@ onUnmounted(()=>{
 
 <style scoped>
 .plans{gap:20px;overflow-wrap:anywhere}
-.large{font-size:19px}
-.large.extra{font-size:23px}
+.large{font-size:20px}
+.large.extra{font-size:24px}
+.large h1{font-size:1.4em}
 .large h2,.large h3{font-size:1.17em}
 .large .btn,.large .link{min-height:52px}
 .head,.controls,.current-title{flex-wrap:wrap}
@@ -343,6 +338,7 @@ time{white-space:nowrap}
   .resident .tag{justify-self:end}
   .head>.row{gap:8px}
   .head .btn,.head .link{font-size:16px;min-height:44px}
+  .large .head .btn,.large .head .link{font-size:max(18px,.87em)}
   .search{flex-basis:100%}
   .plan{display:flex;align-items:stretch}
   .details{padding:12px}

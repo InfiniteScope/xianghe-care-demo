@@ -17,7 +17,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest(properties={
-    "spring.datasource.url=jdbc:mysql://127.0.0.1:${DB_PORT:3306}/xianghe_test?connectionTimeZone=%2B08:00&forceConnectionTimeZoneToSession=true",
+    "server.port=18080",
+    "spring.datasource.url=jdbc:mysql://127.0.0.1:${DB_PORT:3306}/xianghe_test?connectionTimeZone=%2B08:00&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8",
     "xianghe.seed="
 })
 @AutoConfigureMockMvc(print=org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint.NONE)
@@ -202,7 +203,7 @@ class WorkflowTest {
     }
 
     private Map<String,Object> entry(long stay) {
-        return Map.of("stayId",stay,"kind","散步","summary","庭院小坐","internalNote","仅供交班",
+        return Map.of("stayId",stay,"requestId",UUID.randomUUID().toString(),"kind","散步","summary","庭院小坐","internalNote","仅供交班",
             "happenedAt",LocalDateTime.now(ZoneId.of("Asia/Shanghai")).withNano(0).toString());
     }
     private int race(String user,Map<String,Object> fields,CyclicBarrier barrier) throws Exception {
@@ -340,7 +341,7 @@ class WorkflowTest {
         long id=call("care","/records",entry(stay),200).asLong();
         call("family","/records",null,403);
         assertTrue(call("family","/home",null,200).get("stay").isNull());
-        call("desk","/stays/"+stay+"/access/"+(site+6),Map.of("scope","CARE","verified",true),200);
+        call("desk",access(stay,site+6),grant("CARE"),200);
         var shared=call("family","/home",null,200);
         assertEquals(1,shared.get("records").size());
         assertFalse(shared.toString().contains("internalNote"));
@@ -348,8 +349,10 @@ class WorkflowTest {
         call("elder","/records/"+id+"/request",Map.of(),200);
         var change=new HashMap<>(entry(stay));
         change.remove("stayId");
+        change.remove("requestId");
         change.put("summary","庭院散步");
         change.put("revision",0);
+        change.put("expectedPending",true);
         change.put("reason","长者核对");
         call("care","/records/"+id+"/correct",change,200);
         call("care","/records/"+id+"/correct",change,409);
@@ -365,14 +368,101 @@ class WorkflowTest {
         call("care","/stays",null,401);
     }
 
+    // REC-2：申请不会增加内容版本，旧更正表单也不能代办新申请。
+    @Test void staleCorrectionCannotCloseNewResidentRequest() throws Exception {
+        long stay=checkIn();
+        var entry=entry(stay);
+        String path="/records/"+call("care","/records",entry,200).asLong();
+        var edit=new HashMap<>(entry);
+        edit.remove("stayId");
+        edit.remove("requestId");
+        edit.put("revision",0);
+        edit.put("reason","补充散步地点");
+        edit.put("summary","在东院小坐");
+        call("care",path+"/correct",edit,400);
+        edit.put("expectedPending",false);
+        call("elder",path+"/request",Map.of(),200);
+        call("care",path+"/correct",edit,409);
+        var pending=call("care","/records",null,200).get(0);
+        assertTrue(pending.get("pending").asBoolean());
+        assertEquals("长者本人申请核对",pending.get("issue").asText());
+        assertEquals("庭院小坐",pending.get("summary").asText());
+        assertEquals(0,pending.get("revision").asInt());
+        assertTrue(call("care",path+"/history",null,200).isEmpty());
+        edit.put("expectedPending",true);
+        edit.put("reason","已与长者核实地点");
+        call("care",path+"/correct",edit,200);
+        var history=call("care",path+"/history",null,200);
+        assertEquals(1,history.size());
+        assertEquals("长者本人申请核对",history.get(0).get("issue").asText());
+    }
+
+    // REC-2：账号重置保留分工，只有获授权的主管可以在重新激活前接办。
+    @Test void resetAuthorRoutesPendingReviewToSupervisorWithoutReassignment() throws Exception {
+        long stay=checkIn();
+        var entry=entry(stay);
+        String path="/records/"+call("care","/records",entry,200).asLong();
+        call("elder",path+"/request",Map.of(),200);
+        assertEquals(0,call("admin","/records/overview",null,200).get("pending").asInt());
+        call("admin","/accounts/"+nurse+"/invite",Map.of(),200);
+        call("care","/records",null,401);
+        assertTrue(call("admin","/records",null,200).get(0).get("canReview").asBoolean());
+        assertEquals(1,call("admin","/records/overview",null,200).get("pending").asInt());
+        assertFalse(call("admin2","/records",null,200).get(0).get("canReview").asBoolean());
+        assertEquals(0,call("admin2","/records/overview",null,200).get("pending").asInt());
+        var edit=new HashMap<>(entry);
+        edit.remove("stayId");
+        edit.remove("requestId");
+        edit.put("revision",0);
+        edit.put("expectedPending",true);
+        edit.put("reason","已与长者核实，保留原内容");
+        call("admin2",path+"/correct",edit,403);
+        call("admin",path+"/correct",edit,200);
+        var current=call("admin","/records",null,200).get(0);
+        assertEquals(nurse,current.get("authorId").asLong());
+        assertFalse(current.get("pending").asBoolean());
+        assertTrue(current.get("canReport").asBoolean());
+        assertEquals(0,call("admin","/records/overview",null,200).get("pending").asInt());
+        var old=call("admin",path+"/history",null,200).get(0);
+        assertEquals("admin",old.get("by").asText());
+        assertEquals(edit.get("reason"),old.get("reason").asText());
+        assertEquals("长者本人申请核对",old.get("issue").asText());
+    }
+
+    // REC-2：重新激活后主管的旧表单失权，仍在岗的原作者可读到待核实内容。
+    @Test void authorReactivationHandsOpenReportBackToOriginalNurse() throws Exception {
+        long stay=checkIn();
+        var entry=entry(stay);
+        String path="/records/"+call("care","/records",entry,200).asLong();
+        var code=call("admin","/accounts/"+nurse+"/invite",Map.of(),200).get("code").asText();
+        call("admin",path+"/report",Map.of("reason","核对散步地点"),200);
+        assertTrue(call("admin","/records",null,200).get(0).get("canReview").asBoolean());
+        activate("care",code,200);
+        users.remove("care");
+        assertFalse(call("admin","/records",null,200).get(0).get("canReview").asBoolean());
+        assertEquals(0,call("admin","/records/overview",null,200).get("pending").asInt());
+        assertEquals("核对散步地点",call("care","/records",null,200).get(0).get("issue").asText());
+        var edit=new HashMap<>(entry);
+        edit.remove("stayId");
+        edit.remove("requestId");
+        edit.put("revision",0);
+        edit.put("expectedPending",true);
+        edit.put("reason","与长者核实原记录无误");
+        call("admin",path+"/correct",edit,403);
+        call("care",path+"/correct",edit,200);
+        assertEquals("核对散步地点",call("care",path+"/history",null,200).get(0).get("issue").asText());
+    }
+
     @Test void onlyAdministratorReviewsAnOutstandingRequestAfterHandover() throws Exception {
         long stay=checkIn();
         long id=call("care","/records",entry(stay),200).asLong();
         String url="/records/"+id+"/correct";
         var change=new HashMap<>(entry(stay));
         change.remove("stayId");
+        change.remove("requestId");
         change.put("summary","在庭院散步五分钟后休息");
         change.put("revision",0);
+        change.put("expectedPending",true);
         change.put("reason","本人确认了散步时长");
         call("admin",url,change,403);
         call("admin","/stays/"+stay+"/assign",Map.of("nurseId",site+7),200);
@@ -404,7 +494,7 @@ class WorkflowTest {
 
     @Test void checkoutAndReadmissionDoNotCarryOverFamilyConsent() throws Exception {
         long first=checkIn();
-        call("desk","/stays/"+first+"/access/"+(site+6),Map.of("scope","CARE","verified",true),200);
+        call("desk",access(first,site+6),grant("CARE"),200);
         call("care","/records",entry(first),200);
         call("desk","/stays/"+first+"/discharge",Map.of("settled",false),400);
         assertEquals(1,call("family","/home",null,200).get("records").size());
@@ -413,7 +503,7 @@ class WorkflowTest {
         var second=checkIn();
         assertNotEquals(first,second);
         assertTrue(call("family","/home",null,200).get("stay").isNull());
-        call("desk","/stays/"+second+"/access/"+(site+6),Map.of("scope","CARE","verified",true),200);
+        call("desk",access(second,site+6),Map.of("scope","CARE","verified",true,"accessVersion",accessVersion(second,site+6)),200);
         call("elder","/home/revoke",Map.of("stayId",first),409);
         assertEquals(1,call("family","/home/permissions",null,200).size());
         call("desk","/home/permissions",null,403);
@@ -423,6 +513,99 @@ class WorkflowTest {
         assertEquals(1,call("admin","/records",null,200).size());
         var log=call("admin","/audit",null,200);
         assertTrue(log.toString().contains("办理退住"));
+    }
+
+    @Test void simultaneousCareSubmissionsProduceOneRecordAndOneAuditEvenAfterCorrection() throws Exception {
+        long stay = checkIn();
+        var original = entry(stay);
+        var start = new CyclicBarrier(2);
+        var pool = Executors.newFixedThreadPool(2);
+        long id;
+        try {
+            Callable<Long> submit = () -> {
+                start.await(10,TimeUnit.SECONDS);
+                return call("care","/records",original,200).asLong();
+            };
+            var first = pool.submit(submit);
+            var second = pool.submit(submit);
+            id = first.get(15,TimeUnit.SECONDS);
+            assertEquals(id,second.get(15,TimeUnit.SECONDS).longValue());
+        } finally {
+            pool.shutdownNow();
+        }
+
+        var edit = new HashMap<>(original);
+        edit.remove("stayId");
+        edit.remove("requestId");
+        edit.put("revision",0);
+        edit.put("expectedPending",false);
+        edit.put("reason","补充记录地点");
+        edit.put("summary","在东院休息");
+        call("care","/records/"+id+"/correct",edit,200);
+        var retry = new HashMap<>(original);
+        retry.put("requestId",original.get("requestId").toString().toUpperCase(Locale.ROOT));
+        assertEquals(id,call("care","/records",retry,200).asLong());
+        retry.put("summary",edit.get("summary"));
+        call("care","/records",retry,409);
+        retry.put("summary",original.get("summary"));
+        retry.put("internalNote","交班内容不同");
+        call("care","/records",retry,409);
+
+        var records = call("care","/records",null,200);
+        assertEquals(1,records.size());
+        assertEquals("在东院休息",records.get(0).path("summary").asText());
+        assertFalse(records.get(0).has("requestId") || records.get(0).has("requestFingerprint"));
+        assertEquals(1,sql.queryForObject(
+            "SELECT COUNT(*) FROM audit WHERE site_id=? AND actor_id=? AND action='登记护理'",Integer.class,site,nurse));
+        var independent = new HashMap<>(original);
+        independent.put("requestId",UUID.randomUUID().toString());
+        assertNotEquals(id,call("care","/records",independent,200).asLong());
+        assertEquals(2,call("care","/records",null,200).size());
+    }
+
+    @Test void careReceiptRequiresValidRequestCurrentAssignmentAndSameVisit() throws Exception {
+        long stay = checkIn();
+        var fields = new HashMap<>(entry(stay));
+        var id = fields.remove("requestId");
+        call("care","/records",fields,400);
+        for (var invalid : List.of("", "x".repeat(80), "not-a-uuid")) {
+            fields.put("requestId",invalid);
+            call("care","/records",fields,400);
+        }
+        fields.put("requestId",id);
+        String lookup = "/records/receipt?stayId="+stay+"&requestId="+id;
+        call(null,lookup,null,401);
+        call("desk",lookup,null,403);
+        call("care","/records/receipt?stayId="+stay,null,400);
+        call("care","/records/receipt?stayId="+stay+"&requestId=invalid",null,400);
+        call("care","/records/receipt?requestId="+id,null,400);
+        assertFalse(call("care",lookup,null,200).get("saved").asBoolean());
+        long record = call("care","/records",fields,200).asLong();
+        var receipt = call("care",lookup,null,200);
+        assertTrue(receipt.get("saved").asBoolean());
+        assertEquals(record,receipt.get("recordId").asLong());
+        assertEquals(2,receipt.size());
+        var differentStay = new HashMap<>(fields);
+        differentStay.put("stayId",call("desk","/stays",form(other,"SIM-B"),200).asLong());
+        call("care","/records",differentStay,409);
+        var otherReceipt = call("care","/records/receipt?stayId="+differentStay.get("stayId")+"&requestId="+id,null,200);
+        assertFalse(otherReceipt.get("saved").asBoolean());
+        assertFalse(otherReceipt.hasNonNull("recordId"));
+        call("care2","/records",fields,403);
+        call("care2",lookup,null,403);
+        sql.update("UPDATE account SET role='care' WHERE site_id=?",site+1);
+        call("north","/records",fields,404);
+        call("north",lookup,null,404);
+
+        call("admin","/stays/"+stay+"/assign",Map.of("nurseId",site+7),200);
+        call("care","/records",fields,403);
+        call("care",lookup,null,403);
+        assertFalse(call("care2",lookup,null,200).get("saved").asBoolean());
+        assertNotEquals(record,call("care2","/records",fields,200).asLong());
+        call("desk","/stays/"+stay+"/discharge",checkout(),200);
+        call("care2","/records",fields,403);
+        call("care2",lookup,null,403);
+        assertEquals(2,call("admin","/records",null,200).size());
     }
 
     @Test void invalidTimeAndWrongRolesCannotWrite() throws Exception {
@@ -470,6 +653,7 @@ class WorkflowTest {
         var care=new HashMap<>(entry(stay));
         care.put("happenedAt",day+"T23:50:00");
         call("care","/records",care,200);
+        care.put("requestId",UUID.randomUUID().toString());
         care.put("happenedAt",today().plusDays(1)+"T09:00:00");
         call("care","/records",care,400);
         assertEquals(1,call("care","/records",null,200).size());
@@ -511,6 +695,109 @@ class WorkflowTest {
         assertTrue(bills.get(1).path("transferred").asBoolean());
         call("care",home+"/differences",null,403);
         call("north",home+"/differences",null,404);
+    }
+
+    private Map<String,Object> admissionOn(long selected, String document, LocalDate day) {
+        var fields=form(selected,document);
+        fields.put("admittedOn",day.toString());
+        return fields;
+    }
+
+    @Test void earlierMoveOutDoesNotFreeBedUntilCheckoutForEitherBedOrPerson() throws Exception {
+        var yesterday=today().minusDays(1);
+        long previous=call("desk","/stays",admissionOn(bed,"SIM-A",yesterday.minusDays(1)),200).asLong();
+        var departure=checkout();
+        departure.put("movedOutOn",yesterday.toString());
+        call("desk","/stays/"+previous+"/discharge",departure,200);
+
+        call("desk","/stays",admissionOn(bed,"SIM-B",yesterday),400);
+        call("desk","/stays",admissionOn(other,"SIM-A",yesterday),400);
+        assertEquals(1,sql.queryForObject("SELECT COUNT(*) FROM person WHERE site_id=?",Integer.class,site));
+        assertEquals(1,call("desk","/stays",null,200).size());
+        assertEquals("FREE",call("desk","/beds",null,200).get(0).path("state").asText());
+        // 无关床位和档案仍能补录，原床办结当天即可入住。
+        call("desk","/stays",admissionOn(other,"SIM-C",yesterday),200);
+        long next=call("desk","/stays",form(bed,"SIM-B"),200).asLong();
+        var start=LocalDateTime.parse(listedStay("desk",next).path("admittedAt").asText());
+        var end=LocalDateTime.parse(listedStay("desk",previous).path("dischargedAt").asText());
+        assertFalse(start.isBefore(end));
+    }
+
+    @Test void sameDayBackfillUsesLaterOfPersonAndBedCheckoutTimes() throws Exception {
+        var day=today().minusDays(1);
+        // 两人分别于昨日 10:30、17:30 办结。仅回拨本用例两条模拟入住单。
+        for (long selected : new long[]{bed,other}) {
+            String document=selected==bed ? "SIM-A" : "SIM-B";
+            long id=call("desk","/stays",admissionOn(selected,document,day.minusDays(1)),200).asLong();
+            call("desk","/stays/"+id+"/discharge",checkout(),200);
+            var end=day.atTime(selected==bed ? 10 : 17,30);
+            assertEquals(1,sql.update("""
+                UPDATE stay SET discharged_at=?,settled_at=?,moved_out_on=? WHERE site_id=? AND id=?
+                """,end,end,day,site,id));
+        }
+        // 两人换床再住，一单受床位限制，另一单受长者自己的退住记录限制。
+        long first=call("desk","/stays",admissionOn(other,"SIM-A",day),200).asLong();
+        long second=call("desk","/stays",admissionOn(bed,"SIM-B",day),200).asLong();
+        for (long id : List.of(first,second))
+            assertEquals(day.atTime(17,30),LocalDateTime.parse(listedStay("desk",id).path("admittedAt").asText()));
+    }
+
+    @Test void careAtMidnightAfterMoveOutBlocksCheckoutWithoutClosingAccessOrPostingDifferences() throws Exception {
+        var yesterday=today().minusDays(1);
+        long stay=call("desk","/stays",admissionOn(bed,"SIM-A",yesterday),200).asLong();
+        call("desk",access(stay,site+6),grant("CARE"),200);
+        var care=new HashMap<>(entry(stay));
+        care.put("happenedAt",today()+"T00:00:00");
+        call("care","/records",care,200);
+        var departure=checkout();
+        departure.put("movedOutOn",yesterday.toString());
+        departure.put("hasDifferences",true);
+        departure.put("differences",List.of(Map.of("item","床费","amount",20,"transferred",true)));
+        String path="/stays/"+stay+"/discharge";
+        call("desk",path,departure,409);
+        assertEquals(stay,call("family","/home",null,200).path("stay").path("id").asLong());
+        assertEquals(stay,call("desk","/beds",null,200).get(0).path("stayId").asLong());
+        assertEquals(0,sql.queryForObject("SELECT COUNT(*) FROM stay_difference WHERE site_id=?",Integer.class,site));
+        departure.put("movedOutOn",today().toString());
+        call("desk",path,departure,200);
+        assertEquals(1,call("desk","/stays/"+stay+"/differences",null,200).size());
+        assertEquals(1,call("admin","/records",null,200).size());
+    }
+
+    @Test void unreturnedOutingBlocksDischargeAndStaysVisibleUntilActualReturn() throws Exception {
+        long stay=checkIn();
+        call("elder","/outings",outing(stay),200);
+        String action=outingAction(latestOuting("desk").path("id").asLong());
+        call("admin",action,Map.of("action","APPROVE"),200);
+        call("desk",action,Map.of("action","LEAVE"),200);
+        String path="/stays/"+stay+"/discharge";
+        call("desk",path,checkout(),409);
+        var away=latestOuting("desk");
+        assertEquals("AWAY",away.path("state").asText());
+        assertFalse(away.hasNonNull("returnedAt"));
+        assertEquals(stay,call("desk","/beds",null,200).get(0).path("stayId").asLong());
+        call("desk",action,Map.of("action","RETURN"),200);
+        call("desk",path,checkout(),200);
+        assertEquals("FREE",call("desk","/beds",null,200).get(0).path("state").asText());
+    }
+
+    @Test void parallelDepartureAndCheckoutCannotBothCommit() throws Exception {
+        long stay=checkIn();
+        call("elder","/outings",outing(stay),200);
+        String action=outingAction(latestOuting("desk").path("id").asLong());
+        call("admin",action,Map.of("action","APPROVE"),200);
+        var pool=Executors.newFixedThreadPool(2);
+        try {
+            var barrier=new CyclicBarrier(2);
+            var leave=pool.submit(()->racePost("desk",action,Map.of("action","LEAVE"),barrier));
+            var discharge=pool.submit(()->racePost("desk2","/stays/"+stay+"/discharge",checkout(),barrier));
+            int left=leave.get(15,TimeUnit.SECONDS);
+            int closed=discharge.get(15,TimeUnit.SECONDS);
+            assertTrue(left==200 && closed==409 || left==409 && closed==200);
+            var current=call("desk","/beds",null,200).get(0);
+            assertEquals(left==200,current.path("away").asBoolean());
+            assertEquals(closed==200 ? "FREE" : "OCCUPIED",current.path("state").asText());
+        } finally { pool.shutdownNow(); }
     }
 
     @Test void c08c10c11c22InquiryFollowsEpisodeAndCallback() throws Exception {
@@ -577,9 +864,11 @@ class WorkflowTest {
         call("admin","/stays/"+stay+"/assign",Map.of("nurseId",site+7),200);
         var correction=new HashMap<>(entry(stay));
         correction.remove("stayId");
+        correction.remove("requestId");
         correction.put("kind","陪同散步");
         correction.put("reason","核查交班本，更新项目");
         correction.put("revision",0);
+        correction.put("expectedPending",true);
         call("care2",url+"/correct",correction,403);
         call("admin2",url+"/report",reason,403);
         call("desk","/stays/"+stay+"/discharge",checkout(),200);
@@ -622,7 +911,9 @@ class WorkflowTest {
         String path="/records/"+id;
         var edit=new HashMap<>(original);
         edit.remove("stayId");
+        edit.remove("requestId");
         edit.put("revision",0);
+        edit.put("expectedPending",true);
         edit.put("reason","退住后核对原记录，确认服务内容");
         call("elder",path+"/request",Map.of(),200);
         assertFalse(call("admin","/records",null,200).get(0).get("canReview").asBoolean());
@@ -675,8 +966,10 @@ class WorkflowTest {
         // 复核保持原服务时间，避免在退住后跨秒生成新的护理时间。
         var edit=new HashMap<>(original);
         edit.remove("stayId");
+        edit.remove("requestId");
         edit.put("reason","核实后维持原时间");
         edit.put("revision",0);
+        edit.put("expectedPending",true);
         var otherDay=new HashMap<>(edit);
         otherDay.put("happenedAt",today().plusDays(1)+"T00:00:00");
         call("admin","/records/"+id+"/correct",otherDay,400);
@@ -685,7 +978,37 @@ class WorkflowTest {
     }
 
     private String access(long stay,long account) { return "/stays/"+stay+"/access/"+account; }
-    private Map<String,Object> grant(String scope) { return Map.of("scope",scope,"verified",true); }
+    private Map<String,Object> grant(String scope) {
+        return Map.of("scope",scope,"verified",true,"accessVersion",0);
+    }
+    private long accessVersion(long stay,long account) throws Exception {
+        for (var row:call("desk","/stays/"+stay+"/access",null,200).path("families")) {
+            if (row.path("id").asLong()==account) return row.required("accessVersion").asLong();
+        }
+        throw new AssertionError("未能读取关联家属版本");
+    }
+
+    @Test void staleDeskMayNotUndoRevocationEvenIfTheScopeLooksUnchanged() throws Exception {
+        long stay=checkIn(), recipient=site+6;
+        String url=access(stay,recipient);
+        var unverifiedVersion=Map.of("scope","CARE","verified",true);
+        call("desk",url,unverifiedVersion,400);
+        call("desk",url+"/unlink",Map.of("verified",true),400);
+        call("desk",url,Map.of("scope","PROFILE","verified",true,"accessVersion",-1),400);
+        assertEquals(0,accessVersion(stay,recipient));
+        call("desk",url,grant("PROFILE"),200);
+        long before=accessVersion(stay,recipient);
+        call("elder","/home/revoke",Map.of("stayId",stay),200);
+        long after=accessVersion(stay,recipient);
+        assertTrue(after>before);
+        call("desk",url,grant("CARE"),409);
+        call("desk",url,Map.of("scope","CARE","verified",true,"accessVersion",before),409);
+        call("desk",url+"/unlink",Map.of("verified",true,"accessVersion",before),409);
+        assertTrue(call("family","/home",null,200).path("stay").isNull());
+        assertEquals(after,accessVersion(stay,recipient));
+        call("desk",url,Map.of("scope","PROFILE","verified",true,"accessVersion",after),200);
+        assertEquals("PROFILE",call("family","/home",null,200).path("scope").asText());
+    }
     private long userId(String prefix) {
         return sql.queryForObject("SELECT id FROM account WHERE site_id=? AND username=?",Long.class,site,prefix+site);
     }
@@ -755,7 +1078,7 @@ class WorkflowTest {
         activate("child",next,200);
         call("desk",access(stay,child)+"/invite",Map.of("verified",true),403);
         assertTrue(call("child","/home",null,200).get("stay").isNull());
-        call("desk",access(stay,child),Map.of("scope","CARE","verified",false),400);
+        call("desk",access(stay,child),Map.of("scope","CARE","verified",false,"accessVersion",0),400);
         call("desk",access(stay,site+8),grant("CARE"),404);
         call("desk",access(stay,child),grant("PROFILE"),200);
         call("desk",access(stay,site+6),grant("CARE"),200);
@@ -768,7 +1091,7 @@ class WorkflowTest {
         call("elder","/home/revoke",Map.of("stayId",stay,"accountId",site+6),200);
         assertTrue(call("family","/home",null,200).get("stay").isNull());
         assertEquals(1,call("child","/home",null,200).get("residents").size());
-        call("desk",access(stay,child)+"/unlink",Map.of("verified",true),200);
+        call("desk",access(stay,child)+"/unlink",Map.of("verified",true,"accessVersion",accessVersion(stay,child)),200);
         assertTrue(call("child","/home",null,200).get("stay").isNull());
         call("desk",access(stay,child),grant("CARE"),404);
     }
@@ -986,7 +1309,78 @@ class WorkflowTest {
     }
 
     private Map<String,Object> mealOrder(long stay,long menu,String choice,String previous) {
-        return Map.of("stayId",stay,"menuId",menu,"choice",choice,"previous",previous);
+        return Map.of("stayId",stay,"menuId",menu,"choice",choice,"previous",previous,"sample",false);
+    }
+
+    private long exampleLunch() {
+        sql.update("""
+            INSERT INTO meal_menu(site_id,meal_date,slot,first_dish,second_dish,published_by)
+            VALUES(?,?,'LUNCH','示例面','示例粥',NULL)
+            """,site,today().plusDays(1));
+        return sql.queryForObject("SELECT id FROM meal_menu WHERE site_id=?",Long.class,site);
+    }
+
+    private Map<String,Object> replaceLunch(long menu) {
+        var input=new HashMap<String,Object>(lunch());
+        input.put("sampleId",menu);
+        return input;
+    }
+
+    @Test void replaceOnlyOwnOpenSampleAndRejectStaleOrder() throws Exception {
+        assertEquals(1,sql.update("UPDATE account SET site_id=? WHERE id=? AND site_id=?",site+1,site+9,site));
+        long stay=checkIn(), menu=exampleLunch();
+        var change=replaceLunch(menu);
+        var visible=call("elder","/meals",null,200).path("menus").get(0);
+        assertTrue(visible.get("sample").asBoolean());
+        assertFalse(visible.has("firstCount"));
+        assertFalse(visible.has("replaceable"));
+        assertTrue(call("admin","/meals",null,200).path("menus").get(0).get("replaceable").asBoolean());
+        var selection=new HashMap<>(mealOrder(stay,menu,"FIRST","NONE"));
+        call("elder","/meals/order",selection,409);
+        selection.put("sample",true);
+        call("admin2","/meals/menu",change,404);
+        call("care","/meals/menu",change,403);
+        var wrongSlot=new HashMap<>(change);
+        wrongSlot.put("slot","DINNER");
+        call("admin","/meals/menu",wrongSlot,409);
+        call("admin","/meals/menu",change,200);
+        call("admin","/meals/menu",change,409);
+        call("elder","/meals/order",selection,409);
+        var published=call("elder","/meals",null,200).path("menus").get(0);
+        assertFalse(published.get("sample").asBoolean());
+        assertEquals("清蒸鱼",published.get("first").asText());
+        call("elder","/meals/order",mealOrder(stay,menu,"FIRST","NONE"),200);
+    }
+
+    @Test void historicalOrderProtectsOriginalDishesEvenWhenPortionCountIsZero() throws Exception {
+        long stay=checkIn(), menu=exampleLunch();
+        var selection=new HashMap<>(mealOrder(stay,menu,"FIRST","NONE"));
+        selection.put("sample",true);
+        call("care","/meals/order",selection,200);
+        call("admin","/meals/menu",replaceLunch(menu),409);
+        call("desk","/stays/"+stay+"/discharge",checkout(),200);
+        var summary=call("admin","/meals",null,200).path("menus").get(0);
+        assertEquals(0,summary.get("firstCount").asInt());
+        assertFalse(summary.get("replaceable").asBoolean());
+        call("admin","/meals/menu",replaceLunch(menu),409);
+        assertEquals("示例面",call("elder","/meals",null,200).path("menus").get(0).get("first").asText());
+    }
+
+    @Test void menuReplacementAndSelectionCannotBothSucceed() throws Exception {
+        long stay=checkIn(), menu=exampleLunch();
+        var order=new HashMap<>(mealOrder(stay,menu,"FIRST","NONE"));
+        order.put("sample",true);
+        var pool=Executors.newFixedThreadPool(2);
+        try {
+            var barrier=new CyclicBarrier(2);
+            var left=pool.submit(()->racePost("elder","/meals/order",order,barrier));
+            var right=pool.submit(()->racePost("admin","/meals/menu",replaceLunch(menu),barrier));
+            int selected=left.get(15,TimeUnit.SECONDS),replaced=right.get(15,TimeUnit.SECONDS);
+            assertEquals(Set.of(200,409),new HashSet<>(List.of(selected,replaced)));
+            var board=call("elder","/meals",null,200);
+            assertEquals(selected==200?1:0,board.get("orders").size());
+            assertEquals(selected==200?"示例面":"清蒸鱼",board.get("menus").get(0).get("first").asText());
+        } finally { pool.shutdownNow(); }
     }
 
     @Test void menuPublicationRequiresLocalAdminAndDistinctDishesInSevenDayWindow() throws Exception {

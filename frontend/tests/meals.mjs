@@ -7,7 +7,7 @@ assert.equal(process.env.APP_PORT,'18080')
 assert.equal(process.env.DB_NAME,'xianghe_test')
 const users=Object.fromEntries(readFileSync(process.env.XH_TEST_USERS,'utf8').trim().split(/\r?\n/).map(l=>l.split('=')))
 const base='http://127.0.0.1:18080'
-const out=fileURLToPath(new URL('../../.local/v04/screens/',import.meta.url))
+const out=fileURLToPath(new URL('../../.local/v05/screens/',import.meta.url))
 mkdirSync(out,{recursive:true})
 const browser=await chromium.launch({headless:true,channel:process.env.BROWSER||'msedge'})
 const btn=(p,name)=>p.getByRole('button',{name,exact:true})
@@ -84,6 +84,25 @@ try{
  assert(resident.nurseId>=3&&resident.nurseId<=10)
  const care=await login(resident.nurseId===3?'care':'care'+(resident.nurseId-2))
  const pick=care.locator('.select-resident select')
+ // 名单刷新后，已转派住户不能被静默换成其他人。仅替换这一次响应副本。
+ await expect(pick.locator('option:checked')).toHaveText('请选择要代订的长者')
+ await expect(pick.locator('option:checked')).toHaveJSProperty('disabled',true)
+ await expect(lunch(care).getByRole('button')).toHaveCount(0)
+ await pick.selectOption(String(stayId))
+ await care.route(base+'/api/meals',async route=>{
+   const response=await route.fetch()
+   const json=await response.json()
+   json.data.residents=json.data.residents.filter(r=>r.stayId!==stayId)
+   assert(json.data.residents.length>0)
+   return route.fulfill({response,json})
+ },{times:1})
+ await refresh(care)
+ await expect(pick.locator('option:checked')).toHaveText('请选择要代订的长者')
+ await expect(pick.locator('option:checked')).toHaveJSProperty('disabled',true)
+ await expect(lunch(care).getByRole('button')).toHaveCount(0)
+ await refresh(care)
+ await expect(pick.locator('option:checked')).toHaveText('请选择要代订的长者')
+ await expect(pick.locator('option:checked')).toHaveJSProperty('disabled',true)
  await pick.selectOption(String(stayId))
  await btn(elder,'切换特大字').click()
  await btn(elder,'午餐选择A 餐').click()
@@ -119,7 +138,7 @@ try{
  try{
   if(started){
    const choice=(await get(elder)).orders.find(o=>o.menuId===menuId&&o.stayId===stayId)?.choice
-   if(choice) await elder.request.post(base+'/api/meals/order',{headers:{'X-Xianghe':'1'},data:{menuId,stayId,choice:'CANCEL',previous:choice}})
+   if(choice) await elder.request.post(base+'/api/meals/order',{headers:{'X-Xianghe':'1'},data:{menuId,stayId,choice:'CANCEL',previous:choice,sample:false}})
   }
  }finally{await browser.close()}
 }

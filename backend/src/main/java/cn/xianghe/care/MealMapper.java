@@ -6,13 +6,13 @@ import org.apache.ibatis.annotations.*;
 
 @Mapper
 public interface MealMapper {
-    record MenuRow(long id, LocalDate date, String slot, String first, String second) {}
+    record MenuRow(long id, LocalDate date, String slot, String first, String second, boolean sample) {}
     record Portions(long menuId, long firstCount, long secondCount) {}
     record Resident(long stayId, String name, String bed) {}
     record Selection(long stayId, long menuId, String choice) {}
 
     @Select("""
-        SELECT id,meal_date,slot,first_dish,second_dish FROM meal_menu
+        SELECT id,meal_date,slot,first_dish,second_dish,published_by IS NULL AS sample FROM meal_menu
         WHERE site_id=#{site} AND meal_date>=#{start} AND meal_date<#{end}
         ORDER BY meal_date,FIELD(slot,'BREAKFAST','LUNCH','DINNER')
         """)
@@ -20,11 +20,11 @@ public interface MealMapper {
 
     // 仅院方统计。退住后原订单留存，但不会进入当次备餐数。
     @Select("""
-        SELECT o.menu_id, SUM(o.choice='FIRST') AS first_count, SUM(o.choice='SECOND') AS second_count
+        SELECT o.menu_id, SUM(s.discharged_at IS NULL AND o.choice='FIRST') AS first_count,
+               SUM(s.discharged_at IS NULL AND o.choice='SECOND') AS second_count
         FROM meal_menu m JOIN meal_order o ON o.site_id=m.site_id AND o.menu_id=m.id
         JOIN stay s ON s.site_id=o.site_id AND s.id=o.stay_id
         WHERE m.site_id=#{site} AND m.meal_date>=#{start} AND m.meal_date<#{end}
-          AND s.discharged_at IS NULL
         GROUP BY o.menu_id
         """)
     List<Portions> counts(long site, LocalDate start, LocalDate end);
@@ -60,10 +60,27 @@ public interface MealMapper {
     void publish(long site, LocalDate date, String slot, String first, String second, long actor);
 
     @Select("""
-        SELECT id,meal_date,slot,first_dish,second_dish FROM meal_menu
+        SELECT id,meal_date,slot,first_dish,second_dish,published_by IS NULL AS sample FROM meal_menu
         WHERE site_id=#{site} AND id=#{menu} FOR SHARE
         """)
     MenuRow lockMenu(long site, long menu);
+
+    @Select("""
+        SELECT id,meal_date,slot,first_dish,second_dish,published_by IS NULL AS sample FROM meal_menu
+        WHERE site_id=#{site} AND id=#{menu} FOR UPDATE
+        """)
+    MenuRow lockForPublication(long site, long menu);
+
+    // 必须包含退住者的历史订单，不能只按在住备餐份数判断。
+    @Select("SELECT EXISTS(SELECT 1 FROM meal_order WHERE site_id=#{site} AND menu_id=#{menu})")
+    boolean hasOrders(long site, long menu);
+
+    @Update("""
+        UPDATE meal_menu SET first_dish=#{first},second_dish=#{second},
+          published_by=#{actor},published_at=NOW()
+        WHERE site_id=#{site} AND id=#{menu} AND published_by IS NULL
+        """)
+    int replaceSample(long site, long menu, String first, String second, long actor);
 
     @Select("""
         SELECT choice FROM meal_order WHERE site_id=#{site} AND stay_id=#{stay} AND menu_id=#{menu}

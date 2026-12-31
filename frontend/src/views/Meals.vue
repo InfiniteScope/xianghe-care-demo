@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Check, CookingPot, MoonStar, Plus, RefreshCw, Sun, Sunrise, Type } from 'lucide-vue-next'
 import { api, toast, RequestError } from '../api'
+import { extra, toggleSize } from '../elderText'
 import Modal from '../components/Modal.vue'
 import ResidentPreferences from '../components/ResidentPreferences.vue'
 import type { Me, MealBoard, MealChoice, MealMenu, MealSlot } from '../types'
@@ -20,9 +21,10 @@ const board=ref<MealBoard>()
 const preferences=ref<InstanceType<typeof ResidentPreferences>>()
 const date=ref('')
 const stayId=ref<number>()
-const loading=ref(false), busy=ref(false), extra=ref(false)
+const loading=ref(false), busy=ref(false)
 const error=ref(''), warning=ref('')
 const publishing=ref<MealSlot>()
+const sampleId=ref<number>()
 const first=ref(''), second=ref('')
 const confirming=ref<{stayId:number;menu:MealMenu;choice:MealChoice|'CANCEL';previous:MealChoice|'NONE'}>()
 const current=computed(()=>board.value?.residents.find(p=>p.stayId===stayId.value))
@@ -35,7 +37,7 @@ const week=computed(()=>{
     const key=day.toISOString().slice(0,10)
     return {key,day:day.getUTCDate(),month:day.getUTCMonth()+1,
       label:i===0?'今天':i===1?'明天':'周'+'日一二三四五六'[day.getUTCDay()],
-      available:b.menus.some(m=>m.date===key)}
+      count:b.menus.filter(m=>m.date===key).length}
   })
 })
 const meals=computed(()=>slots.map(slot=>{
@@ -46,24 +48,25 @@ const meals=computed(()=>slots.map(slot=>{
 const total=computed(()=>meals.value.reduce((sum,m)=>sum+(m.menu?.firstCount||0)+(m.menu?.secondCount||0),0))
 const title=computed(()=>slots.find(s=>s.id===(publishing.value||confirming.value?.menu.slot))?.label)
 const dateLabel=computed(()=>date.value.slice(5).replace('-',' 月 ')+' 日')
-function toggleSize(){
-  extra.value=!extra.value
-  try{localStorage.setItem('xianghe.extraText',String(extra.value))}catch { /* 本次页面内生效 */ }
-}
 async function refresh(){
-  if(loading.value) return
+  if(loading.value||preferences.value?.editing) return
   loading.value=true
   error.value=''
   try {
     const data=await api<MealBoard>('/meals')
+    if(preferences.value?.editing) return
     board.value=data
-    if(!week.value.some(day=>day.key===date.value)){
-      const start=data.now.slice(11,16)>='17:00'?1:0
-      date.value=week.value.slice(start).find(d=>d.available)?.key||week.value[start].key
+    // 截止仅禁止修改，晚间也能回看今天。刷新时保留仍在七天内的选择。
+    if(!week.value.some(day=>day.key===date.value)) date.value=data.today
+    if(current.value) void preferences.value?.refresh()
+    else if(role==='elder') stayId.value=data.residents[0]?.stayId
+    else if(role==='care' && stayId.value!==undefined){
+      // 名单变化时不得自动替换代订对象。
+      stayId.value=undefined
+      toast('原长者已不在负责名单中，请重新选择')
     }
-    if(!current.value) stayId.value=data.residents[0]?.stayId
-    else void preferences.value?.refresh()
   } catch(e){
+    if(preferences.value?.editing) return
     error.value=(e as Error).message
     board.value=undefined
   } finally {loading.value=false}
@@ -73,7 +76,6 @@ function refreshIfIdle(){
   if(!document.hidden&&!publishing.value&&!confirming.value&&!busy.value) void refresh()
 }
 onMounted(()=>{
-  try{extra.value=localStorage.getItem('xianghe.extraText')==='true'}catch { /* 默认大字 */ }
   void refresh()
   timer=window.setInterval(refreshIfIdle,60000)
   document.addEventListener('visibilitychange',refreshIfIdle)
@@ -83,7 +85,14 @@ function close(){
   if(busy.value)return
   confirming.value=undefined
   publishing.value=undefined
+  sampleId.value=undefined
   first.value=second.value=warning.value=''
+}
+function replaceExample(menu:MealMenu){
+  sampleId.value=menu.id
+  publishing.value=menu.slot
+  first.value=menu.first
+  second.value=menu.second
 }
 function review(menu:MealMenu,choice:MealChoice|'CANCEL',previous:MealChoice|'NONE'){
   if(!current.value || loading.value || busy.value) return
@@ -98,10 +107,10 @@ async function save(){
   try{
     const choice=confirming.value
     if(publishing.value){
-      await api('/meals/menu',{date:date.value,slot:publishing.value,first:first.value.trim(),second:second.value.trim()})
+      await api('/meals/menu',{date:date.value,slot:publishing.value,sampleId:sampleId.value,first:first.value.trim(),second:second.value.trim()})
       toast('菜单已发布')
     }else if(choice && current.value && choice.stayId===current.value.stayId){
-      await api('/meals/order',{menuId:choice.menu.id,stayId:choice.stayId,choice:choice.choice,previous:choice.previous})
+      await api('/meals/order',{menuId:choice.menu.id,sample:choice.menu.sample,stayId:choice.stayId,choice:choice.choice,previous:choice.previous})
       toast(choice.choice==='CANCEL'?'已退餐':choice.previous==='NONE'?'已订餐':'已换餐')
     }else return
     stale=true
@@ -122,7 +131,7 @@ async function save(){
     <div class="split heading">
       <h1>{{admin?'膳食管理':'一周菜谱'}}</h1>
       <div class="row">
-        <button v-if="role==='elder'" class="link" :aria-pressed="extra" aria-label="切换特大字" @click="toggleSize"><Type :size="18"/>{{extra?'大字':'特大字'}}</button>
+        <button v-if="role==='elder'" class="link" :aria-pressed="extra" aria-label="切换特大字" @click="toggleSize"><Type :size="18"/>{{extra?'切回大字':'特大字'}}</button>
         <button class="btn outline" :disabled="loading||busy" @click="refresh"><RefreshCw :size="17"/>刷新</button>
       </div>
     </div>
@@ -130,27 +139,27 @@ async function save(){
     <p class="empty" v-else-if="!board">正在读取本周菜谱…</p>
     <template v-else>
       <section class="week card">
-        <div class="row intro">
+        <div class="row intro" aria-live="polite">
           <CookingPot :size="32"/>
           <div>
             <h2>{{dateLabel}} · {{admin?'备餐 '+total+' 份':'一日三餐'}}</h2>
-            <p>{{admin?'每天三餐，每餐提供两种搭配。':'下方为院内菜单，时间均为北京时间。'}}</p>
+            <p>{{admin?'每天三餐，每餐提供两种搭配。':'按北京时间显示，订餐截止后仍可看菜品。'}}</p>
           </div>
         </div>
         <div class="days" role="group" aria-label="选择用餐日期">
-          <button v-for="day in week" :key="day.key" :aria-label="day.month+'月'+day.day+'日 '+day.label+(day.available?' 有排餐':'')"
+          <button v-for="day in week" :key="day.key" :aria-label="day.month+'月'+day.day+'日 '+day.label+(day.count?' 已排 '+day.count+' 餐':' 暂未排餐')"
             :aria-pressed="date===day.key" @click="date=day.key">
-            <span>{{day.label}}</span><b>{{day.day}}</b><i :class="{dot:day.available}"/>
+            <span>{{day.label}}</span><b>{{day.day}}</b><i :class="{dot:day.count}"/>
           </button>
         </div>
       </section>
       <label class="select-resident field" v-if="role==='care'&&board.residents.length">为负责的长者代订
-        <select v-model="stayId"><option v-for="person in board.residents" :key="person.stayId" :value="person.stayId">{{person.bed}} 床 · {{person.name}}</option></select>
+        <select v-model="stayId">
+          <option :value="undefined" disabled>请选择要代订的长者</option>
+          <option v-for="person in board.residents" :key="person.stayId" :value="person.stayId">{{person.bed}} 床 · {{person.name}}</option></select>
       </label>
-      <p v-if="canOrder&&!current" class="muted">{{role==='care'?'目前没有分配给您的在住长者。':'没有有效入住，仅可查看院内菜单。'}}</p>
+      <p v-if="canOrder&&!current" class="muted">{{role==='care'?(board.residents.length?'代订前请先核对长者姓名和床号。':'目前没有分配给您的在住长者。'):'没有有效入住，仅可查看院内菜单。'}}</p>
       <p v-else-if="!canOrder&&!admin" class="muted">可查看本院发布的菜单，订餐请由长者本人或责任护理员办理。</p>
-      <ResidentPreferences v-if="canOrder && current" ref="preferences" :key="current.stayId" meal
-        :stay-id="current.stayId" :editable="role==='elder'" :extra="role==='elder'&&extra"/>
       <div class="servings">
         <section v-for="meal in meals" :key="meal.id" class="card meal" :data-slot="meal.id">
           <div class="row meal-header">
@@ -159,6 +168,7 @@ async function save(){
             <span class="tag" v-if="admin&&meal.menu">{{(meal.menu.firstCount||0)+(meal.menu.secondCount||0)}} 份</span>
           </div>
           <template v-if="meal.menu">
+            <span class="example" v-if="meal.menu.sample">演示菜谱</span>
             <div class="option" :class="{ordered:meal.selected===dish.id}" v-for="dish in dishes" :key="dish.id">
               <div class="split">
                 <b>{{dish.title}}</b>
@@ -172,19 +182,24 @@ async function save(){
                 {{meal.selected?'换成':'选择'}}{{dish.title}}
               </button>
             </div>
+            <button v-if="admin&&meal.menu.replaceable"
+              class="btn outline replace" :disabled="loading" @click="replaceExample(meal.menu)">替换{{meal.label}}示例</button>
             <button v-if="meal.selected&&!meal.closed" class="link cancel" :disabled="loading"
               @click="review(meal.menu,'CANCEL',meal.selected)">取消{{meal.label}}订餐</button>
           </template>
           <div v-else class="waiting">
-            <p>{{meal.closed?'本餐未安排线上订餐':'尚未发布菜单'}}</p>
+            <p>{{meal.closed?'院方未发布本餐菜品':'尚未发布菜单'}}</p>
             <button class="btn" v-if="admin&&!meal.closed" :disabled="loading" @click="publishing=meal.id"><Plus :size="18"/>发布{{meal.label}}</button>
           </div>
         </section>
       </div>
+      <ResidentPreferences v-if="canOrder && current" ref="preferences" :key="current.stayId" meal
+        :stay-id="current.stayId" :editable="role==='elder'" :extra="role==='elder'&&extra"/>
       <p class="tip muted">{{admin?'订餐按本次入住统计，已退住的长者不计入备餐份数。':'餐次截止前可更换或取消。如有饮食限制或临时外出，请与护理员确认。'}}</p>
     </template>
     <Modal v-if="publishing" :title="'发布'+title" @close="close">
       <form class="stack" @submit.prevent="save">
+        <p class="muted" v-if="sampleId">请核对两套菜品。已有订餐记录的示例不能替换。</p>
         <p class="muted">{{dateLabel}} · {{title}}。发布后全院可见，本餐不可重复发布，请先核对。</p>
         <label class="field">A 餐<textarea v-model="first" maxlength="80" rows="2" placeholder="填写主食、配菜或汤品" required/></label>
         <label class="field">B 餐<textarea v-model="second" maxlength="80" rows="2" placeholder="提供另一种搭配" required/></label>
@@ -231,6 +246,7 @@ async function save(){
 .period{background:#fff1d7;color:#956018;padding:11px;border-radius:15px}
 .meal:nth-child(2) .period{background:#ffebe0;color:#aa4e24}
 .meal:nth-child(3) .period{background:#e8ecfa;color:#455d97}
+.example{align-self:flex-start;font-size:.86em;color:#785219;background:#fff4db;padding:3px 10px;border-radius:10px}
 .option{flex:1;border:1px solid var(--line);padding:15px;border-radius:15px;display:flex;flex-direction:column;gap:9px}
 .option b,.option strong{color:var(--g)}
 .option.ordered{border-color:#69a98b}
@@ -239,20 +255,22 @@ async function save(){
 .cancel{min-height:44px}
 .caution{padding:12px 15px;border-radius:14px;background:#fff4e4;color:#713d14;white-space:pre-line;overflow-wrap:anywhere}
 .select-resident{grid-template-columns:auto minmax(210px,360px);align-items:center;gap:12px;color:var(--g);font-weight:600}
-.large{font-size:19px}.large.extra{font-size:23px}
-.large h2{font-size:1.2em}.large .btn{min-height:52px}
+.large{font-size:20px}.large.extra{font-size:24px}
+.large h1{font-size:1.4em}.large h2{font-size:1.2em}.large .btn,.large .link{min-height:52px}
 @media(max-width:1150px){.servings{gap:10px}.meal{padding:14px}.meal-header{gap:8px}}
 @media(max-width:820px){
   .servings{grid-template-columns:1fr;gap:14px}
   .meal{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-  .meal-header,.waiting,.cancel{grid-column:1/-1}.waiting{min-height:70px}
+  .meal-header,.waiting,.cancel,.example,.replace{grid-column:1/-1}.waiting{min-height:70px}
 }
 @media(max-width:640px){
   .heading .btn{min-height:42px;font-size:15px}.heading .row{gap:6px}
   .intro{background:#fff5df;padding:15px;gap:11px}.intro p{font-size:15px}
   .select-resident,.meal{grid-template-columns:1fr}
   .days{padding:8px 5px;gap:2px}
-  .days span{font-size:14px}.days button{border-radius:10px}
+  .days button{min-width:0}.days span{font-size:14px}.days button{border-radius:10px}
   .large .days b{font-size:1em}.option{padding:12px}
+  .large .heading .btn,.large .heading .link,.large .intro p{font-size:max(18px,.87em);min-height:44px}
+  .large .days span{font-size:16px;white-space:nowrap}
 }
 </style>

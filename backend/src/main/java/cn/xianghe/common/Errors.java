@@ -21,6 +21,12 @@ class Errors {
     ResponseEntity<Api<Void>> field(MethodArgumentNotValidException e) {
         var field = e.getBindingResult().getFieldError();
         String key = field == null ? "" : field.getField();
+        if (key.equals("accessVersion") || key.equals("requestId"))
+            return error(400, "缺少有效的操作编号或授权版本，请先核对结果，再刷新页面重新办理");
+        if (key.equals("sample"))
+            return error(400, "请刷新菜单，核对最新菜品后重新选择");
+        if (key.equals("expectedPending"))
+            return error(400, "缺少核对状态，请刷新页面后重新处理");
         String label = switch (key) {
             case "name" -> "姓名";
             case "verified" -> "身份及授权核验";

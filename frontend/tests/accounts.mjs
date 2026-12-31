@@ -7,9 +7,9 @@ import { strict as assert } from 'node:assert'
 assert.equal(process.env.APP_PORT,'18080')
 const base='http://127.0.0.1:18080'
 const root=fileURLToPath(new URL('../../',import.meta.url))
-const creds=Object.fromEntries(readFileSync(process.env.XH_TEST_USERS || root+'.local/users.properties','utf8')
+const creds=Object.fromEntries(readFileSync(process.env.XH_TEST_USERS || root+'.local/v05/users.properties','utf8')
   .trim().split(/\r?\n/).map(r=>r.split('=')))
-const output=root+'.local/v04/enrollment/'
+const output=root+'.local/v05/enrollment/'
 mkdirSync(output,{recursive:true})
 const browser=await chromium.launch({channel:process.env.BROWSER||'msedge',headless:true})
 const errors=[]

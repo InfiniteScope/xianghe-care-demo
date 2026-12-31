@@ -30,6 +30,7 @@ const emit = defineEmits<{ navigate: [page: 'calendar' | 'profile'] }>()
       <dt><BedDouble/>房间床位</dt><dd>{{ stay.bed.replace('-', ' 室 · ') }} 床</dd>
       <dt><UserRound/>责任护理员</dt><dd>{{ stay.nurse }}</dd>
     </dl>
+    <p v-if="compact" class="scope">共享范围限本次入住资料和照护摘要。长者撤回授权或退住后，共享即结束。</p>
     <button v-if="!compact && !profileOnly" class="btn outline" @click="emit('navigate', 'calendar')">
       <BookHeart :size="21"/>查看照护记录
     </button>
@@ -63,6 +64,7 @@ p span { padding:0 .43em }
 .tone1{background:#f9e8d0;color:#83491b}.tone2{background:#dde9f4;color:#365a80}.tone3{background:#f8e1df;color:#953832}
 dl { display:grid; gap:19px 8px; grid-template-columns:auto 1fr; margin:24px 0 0 }
 .compact dl { gap:12px 8px; margin:17px 0 0; font-size:.96em }
+.compact .scope { color:var(--sub); padding-top:15px; border-top:1px solid var(--line); margin-top:17px; line-height:1.75; font-size:.92em }
 dt { display:flex; align-items:center; gap:9px; color:#51675a }
 dt svg { color:#56846e; width:1.22em; height:1.22em; stroke-width:1.8 }
 dd { text-align:right; margin:0; font-weight:600 }

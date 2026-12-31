@@ -7,6 +7,7 @@ import { scopeNames, usernameIssue, type AccessAction } from './access'
 
 const props = defineProps<{ action: AccessAction; stay: Stay; families: LinkedAccount[] }>()
 const emit = defineEmits<{
+  conflict: [message: string]
   cancel: []
   busy: [value: boolean]
   complete: [text: string, invite?: Invite]
@@ -97,16 +98,18 @@ async function submit() {
         const receipt = await api<Invite>(path + '/invite', { verified: true })
         emit('complete', firstIssue ? '已发放激活码，请本人完成首次注册。' : '已重发激活码，请使用新码激活。', receipt)
       } else if (kind === 'scope') {
-        await api(path, { scope: scope.value, verified: true })
+        await api(path, { scope: scope.value, verified: true, accessVersion: account.accessVersion })
         emit('complete', account.name + ' · ' + scopeNames[scope.value])
       } else {
-        await api(path + '/unlink', { verified: true })
+        await api(path + '/unlink', { verified: true, accessVersion: account.accessVersion })
         emit('complete', '已解除与 ' + account.name + ' 的关联并停止共享。')
       }
     }
   } catch (e) {
     verified.value = false
-    if (e instanceof RequestError && e.status === 0) {
+    if (e instanceof RequestError && (e.status === 409 || e.status === 404) && (kind === 'scope' || kind === 'unlink')) {
+      emit('conflict', e.message)
+    } else if (e instanceof RequestError && e.status === 0) {
       // Re-read state after a timeout before offering a retry or a new activation code.
       emit('complete', '连接中断，未能确认办理结果。请核对最新列表，激活码遗失时可重发。')
     } else {

@@ -12,8 +12,11 @@ import Rooms from './staff/Rooms.vue'
 import Team from './staff/Team.vue'
 import AuditLog from './staff/AuditLog.vue'
 
-const props = defineProps<{ me: Me; page: string }>()
-const emit = defineEmits<{ navigate: [page: string] }>()
+const props = defineProps<{ me: Me; page: string; intent?: string }>()
+const emit = defineEmits<{ navigate: [page: string, intent?: string] }>()
+function navigate(page: string, intent?: string) {
+  emit('navigate', page, intent)
+}
 const nurse = props.me.role === 'care'
 const supervisor = computed(() => props.me.role === 'admin' && props.me.supervisor)
 const overview = !nurse && props.page === 'home'
@@ -34,6 +37,8 @@ const beds = shallowRef<Bed[]>([])
 const stays = shallowRef<Stay[]>([])
 const staff = shallowRef<Staff[]>([])
 const records = shallowRef<Care[]>([])
+// 接班人可查阅上一位护理员的记录，但这些异议由主管接办，不计入接班人的待核对数。
+const myRequests = computed(() => records.value.filter(r => r.pending && r.authorId === props.me.id))
 const events = shallowRef<Audit[]>([])
 const dialog = shallowRef<{ record?: Care; person?: Stay } | null>(null)
 const rooms = ref<InstanceType<typeof Rooms>>()
@@ -115,13 +120,14 @@ onUnmounted(()=>{
           <h1>{{ titles[page] }}</h1>
           <span v-if="supervisor && (overview || journal)" class="supervisor"><ShieldCheck :size="15"/>护理主管</span>
         </div>
-        <p class="muted date-line" v-if="ready">
+        <p class="muted date-line" v-if="ready && (overview || nurse)">
           {{ Number(today.slice(5,7)) }}月{{ Number(today.slice(8)) }}日<span class="day"> 星期{{ weekday }}</span>
           <span v-if="nurse"> · 负责 {{ stays.length }} 位长者</span>
           <span v-else> · {{ me.siteName }}</span>
         </p>
       </div>
       <div class="row">
+        <span v-if="ready && (overview || directory)" class="fresh">{{ loading ? '正在刷新' : updated.slice(11, 16) + ' 更新' }}</span>
         <button class="reload" aria-label="刷新数据" title="刷新数据" :disabled="loading" @click="refresh">
           <RefreshCw :size="18" :class="{ loading }"/>
         </button>
@@ -138,15 +144,15 @@ onUnmounted(()=>{
     </section>
     <p v-else-if="!ready" class="empty" role="status">正在读取院内数据…</p>
     <template v-else>
-      <Overview v-if="overview && totals" :beds :totals :today :supervisor @navigate="emit('navigate', $event)"/>
-      <People v-if="directory" :nurse :stays :staff :records @add="dialog = { person: $event }" @navigate="emit('navigate', $event)"
+      <Overview v-if="overview && totals" :beds :totals :today :supervisor @navigate="navigate"/>
+      <People v-if="directory" :nurse :stays :staff :records :today :intent :pending-count="myRequests.length" @add="dialog = { person: $event }" @navigate="navigate"
         @read="dialog = { record: $event }" @refresh="refresh"/>
-      <Records v-if="journal" :records :today :stays :supervisor :admin="me.role === 'admin'" :pending-only="page === 'requests'" @read="dialog = { record: $event }"/>
-      <Rooms ref="rooms" v-if="page === 'rooms'" :beds @refresh="refresh"/>
+      <Records v-if="journal" :records="page === 'requests' ? myRequests : records" :today :stays :supervisor :intent :admin="me.role === 'admin'" :pending-only="page === 'requests'" @read="dialog = { record: $event }"/>
+      <Rooms ref="rooms" v-if="page === 'rooms'" :beds :intent @refresh="refresh"/>
       <Team v-if="page === 'staff'" :staff :stays @refresh="refresh"/>
       <AuditLog v-if="overview || page === 'events'" :events :preview="overview" @more="emit('navigate', 'events')"/>
       <RecordDialog v-if="dialog" :key="dialog.record?.pending ? 'pending' : 'normal'" :me :stays
-        :record="dialog.record" :person="dialog.person" @close="dialog = null" @saved="afterSave" @reported="afterReport"/>
+        :record="dialog.record" :person="dialog.person" @close="dialog = null" @saved="afterSave" @refresh="afterSave" @reported="afterReport"/>
     </template>
   </div>
 </template>
@@ -154,7 +160,8 @@ onUnmounted(()=>{
 <style scoped>
 .work-area{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--gap);overflow-wrap:anywhere}
 .title-line,.supervisor{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.supervisor{color:var(--g);font-size:13px;gap:5px;font-weight:600}
+.supervisor{color:var(--g);font-size:13px;gap:5px;font-weight:600;background:var(--soft);padding:3px 9px;border-radius:var(--radius-sm)}
+.fresh{margin-right:6px;font-size:13px;color:var(--sub)}
 header .row{flex-shrink:0;gap:6px}
 .reload{display:grid;place-items:center;height:42px;width:42px;border-radius:50%;color:var(--sub);background:var(--paper);border:1px solid var(--line)}
 .reload:hover{background:var(--soft);color:var(--g)}
@@ -178,7 +185,7 @@ header .row{flex-shrink:0;gap:6px}
   header h1{font-size:23px}
   header .btn{padding-inline:12px;white-space:nowrap}
   header .row{gap:6px}
-  .day{display:none}
+  .day,.fresh{display:none}
 }
 @media(max-width:365px){header .row .btn svg{display:none}}
 @media(max-height:520px) and (orientation:landscape){.title-line,header>div:first-child{display:flex;align-items:center;gap:16px}.date-line{margin:0}header h1{font-size:22px}}

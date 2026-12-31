@@ -36,6 +36,7 @@ public class SchemaUpgrade implements ApplicationRunner {
                 ADD UNIQUE KEY uq_person_document(site_id,document_no)
                 """);
         }
+        add("family_relationship","access_version","BIGINT NOT NULL DEFAULT 0");
         add("account","activated","BOOLEAN NOT NULL DEFAULT TRUE");
         add("account","reset_pending","BOOLEAN NOT NULL DEFAULT FALSE");
         add("account","last_login_at","DATETIME");
@@ -68,7 +69,21 @@ public class SchemaUpgrade implements ApplicationRunner {
                   MODIFY admission_level VARCHAR(8) NOT NULL
                 """);
         }
+        // 无发布人仅用于本机演示例餐。已有院方菜单的发布人及外键保留。
+        if ("NO".equals(nullable("meal_menu","published_by"))) {
+            db.execute("ALTER TABLE meal_menu MODIFY published_by BIGINT NULL");
+        }
         add("care_record","issue","VARCHAR(200)");
+        // 0.4 历史记录保持 NULL，不伪造请求号。重启时分别检查列与唯一索引。
+        add("care_record","request_id","CHAR(36) CHARACTER SET ascii");
+        add("care_record","request_fingerprint","CHAR(64) CHARACTER SET ascii");
+        if (db.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.statistics
+                WHERE table_schema=DATABASE() AND table_name='care_record'
+                AND index_name='uq_care_request' AND non_unique=0
+                """, Integer.class) == 0) {
+            db.execute("ALTER TABLE care_record ADD UNIQUE KEY uq_care_request(site_id,author_id,request_id)");
+        }
         add("care_change","issue","VARCHAR(200)");
         // 旧 bed.hold_* 仅保留作历史兼容，本版从不读写。
     }

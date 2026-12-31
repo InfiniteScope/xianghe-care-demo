@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
-import { BedSingle, CheckCircle2, RefreshCw, UserRoundPlus, Users } from 'lucide-vue-next'
+import { CheckCircle2, RefreshCw, UserRoundPlus, Clock3 } from 'lucide-vue-next'
 import { api, toast } from '../api'
 import type { Bed, Me, Staff, Stay } from '../types'
+import PageState from '../components/PageState.vue'
 import Rooms from './desk/Rooms.vue'
 import Directory from './desk/Directory.vue'
 import Register from './desk/Register.vue'
@@ -27,13 +28,24 @@ const lastAdmission = ref(0)
 const loaded = ref(false)
 const loading = ref(false)
 const error = ref('')
-const counts = computed(() => ({
-  free: beds.value.filter(b => b.state === 'FREE').length,
-  occupied: beds.value.filter(b => b.state === 'OCCUPIED').length
-}))
+const updated = ref('')
+const offline = ref(!navigator.onLine)
+const stale = computed(() => !!error.value || offline.value)
+const unavailable = computed(() => offline.value ? '网络已断开，暂时无法更新数据。' : error.value)
+function disconnect() {
+  offline.value = true
+  activeRequest++
+  loading.value = false
+  error.value = '请重新读取最新数据'
+}
+function reconnect() {
+  offline.value = false
+  resume()
+}
 
 let activeRequest = 0
 async function load() {
+  if (offline.value) return
   const request = ++activeRequest
   loading.value = true
   try {
@@ -46,6 +58,7 @@ async function load() {
     nurses.value = staff.filter(s => s.active && s.role === 'care')
     if (!rooms.some(b => b.floor === floor.value)) floor.value = rooms[0]?.floor ?? 1
     loaded.value = true
+    updated.value = new Date().toLocaleTimeString('zh-CN', {timeZone:'Asia/Shanghai',hour12:false})
     error.value = ''
   } catch (e) {
     if (request === activeRequest) error.value = (e as Error).message || '暂时无法读取数据'
@@ -55,6 +68,7 @@ async function load() {
 }
 
 function choose(bed: Bed) {
+  if (stale.value) return
   if (bed.state !== 'OCCUPIED') {
     form.value = { bedId: bed.id }
     return
@@ -73,7 +87,7 @@ function returnVisit(person: Stay) {
 }
 
 function openAccess(visit: Stay) {
-  if (visit.dischargedAt) return
+  if (stale.value || visit.dischargedAt) return
   startAccess.value = true
   selected.value = visit
   admissionId.value = undefined
@@ -105,11 +119,15 @@ onMounted(() => {
   void load()
   if (props.page === 'home') timer = window.setInterval(resume, 12000)
   document.addEventListener('visibilitychange', resume)
+  window.addEventListener('offline',disconnect)
+  window.addEventListener('online',reconnect)
 })
 onBeforeUnmount(() => {
   activeRequest++
   window.clearInterval(timer)
   document.removeEventListener('visibilitychange', resume)
+  window.removeEventListener('offline',disconnect)
+  window.removeEventListener('online',reconnect)
 })
 </script>
 
@@ -118,24 +136,21 @@ onBeforeUnmount(() => {
     <div class="split desk-head">
       <div class="desk-title">
         <h1>{{ heading }}</h1>
-        <div v-if="page === 'home' && loaded" class="summary muted">
-          <span><Users :size="16"/><b>{{ counts.occupied }}</b> 人在住</span>
-          <span class="vacancy"><BedSingle :size="18"/><b>{{ counts.free }}</b> 张空床</span>
-        </div>
-        <span v-else-if="loaded" class="muted intro">{{ page === 'people' ? '选择档案代查护理，点账号状态办理开通与授权' : '按办理日期查找入住和退住记录' }}</span>
+        <span v-if="page !== 'home' && loaded" class="muted intro">{{ page === 'people' ? '选择档案代查护理，点账号状态办理开通与授权' : '按办理日期查找入住和退住记录' }}</span>
+        <span v-if="updated" class="timestamp row" :class="{stale}"><Clock3 :size="15"/>{{ stale ? '上次成功' : '已更新' }} {{ updated }}</span>
       </div>
       <div class="row actions">
-        <button class="reload" title="刷新数据" aria-label="刷新数据" :disabled="loading" @click="load">
+        <button class="reload" title="刷新数据" aria-label="刷新数据" :disabled="loading || offline" @click="load">
           <RefreshCw :size="18" :class="{ spinning: loading }" />
         </button>
-        <button v-if="page !== 'events'" class="btn" :disabled="!loaded" @click="form = {}">
+        <button v-if="page !== 'events'" class="btn" :disabled="!loaded || stale" @click="form = {}">
           <UserRoundPlus :size="19" />办理入住
         </button>
       </div>
     </div>
-    <div v-if="error" role="alert" class="card error">
-      {{ error }}{{ loaded ? '，当前显示上次数据' : '' }}
-      <button class="link" :disabled="loading" @click="load">重试</button>
+    <div v-if="unavailable" role="alert" class="card error">
+      {{ unavailable }}{{ loaded ? ' 当前为上次数据，请更新后再办理。' : '' }}
+      <button class="link" :disabled="loading || offline" @click="load">重试</button>
     </div>
     <section v-if="recent && !selected && !form" class="admission" ref="admissionNotice" aria-label="入住后可选办理">
       <div class="row">
@@ -149,16 +164,18 @@ onBeforeUnmount(() => {
       </div>
       <div class="row">
         <button class="link" @click="admissionId = undefined">稍后办理</button>
-        <button class="btn" @click="openAccess(recent)">账号与授权</button>
+        <button class="btn" :disabled="stale" @click="openAccess(recent)">账号与授权</button>
       </div>
     </section>
-    <div v-if="!loaded && loading" role="status" class="card empty">正在读取院内数据…</div>
+    <PageState v-if="!loaded && loading" state="loading" title="正在读取院内数据…"/>
     <template v-if="loaded">
-      <Rooms v-if="page === 'home'" :key="'rooms-' + lastAdmission" v-model:floor="floor" :beds="beds" @choose="choose" />
-      <Directory v-else :key="'directory-' + lastAdmission" :events="page === 'events'" :people="people" :visits="visits"
+      <Rooms v-if="page === 'home'" :key="'rooms-' + lastAdmission" v-model:floor="floor" :beds="beds" :stale="stale" @choose="choose" />
+      <div v-else class="directory" :inert="stale">
+        <Directory :key="'directory-' + lastAdmission" :events="page === 'events'" :people="people" :visits="visits"
         @select="selected = $event" @access="openAccess" />
+      </div>
     </template>
-    <Register v-if="form" :beds="beds" :nurses="nurses" :people="people" :initial="form" :loading="loading" :load-error="error"
+    <Register v-if="form" :beds="beds" :nurses="nurses" :people="people" :visits="visits" :initial="form" :loading="loading" :load-error="unavailable"
       @close="close" @refresh="load" />
     <Details v-if="selected" :stay="selected" :visits="visits" :start-access="startAccess" @close="close" @readmit="returnVisit" />
   </div>
@@ -168,16 +185,12 @@ onBeforeUnmount(() => {
 .desk { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .desk-head { flex-wrap: wrap; }
 .desk-title { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 16px; }
-.summary, .intro { font-size: 14px; }
-.summary, .summary span { display: inline-flex; align-items: center; gap: 5px; }
-.summary { gap: 14px; }
-@media(min-width:761px) {
-  .summary { background:#e7efe7; padding:5px 13px; border-radius:10px; gap:12px; }
-  .vacancy { border-color:#c5d6cd }
-}
-.summary b { font-size: 17px; color: var(--ink); }
-.vacancy, .vacancy b { color: var(--g); }
-.vacancy { border-left: 1px solid var(--line); padding-left: 14px; }
+.directory { display:grid; gap:16px; grid-template-columns:minmax(0,1fr) }
+.directory[inert] { opacity:.65 }
+.timestamp,.intro { font-size:14px; color:var(--sub) }
+.timestamp { gap:5px }
+.timestamp.stale { color:var(--danger) }
+.error button { color:var(--danger); text-decoration:underline; text-underline-offset:.2em; padding-inline:10px }
 .actions { gap: 8px; }
 .reload { color: var(--sub); border: 1px solid var(--line); border-radius: 50%; width: 42px; height: 42px; background: white; display: grid; place-items: center; }
 .reload { transition: color .16s, background .16s, border-color .16s; }
@@ -199,7 +212,8 @@ onBeforeUnmount(() => {
   .desk-head { align-items: start; gap: 9px; }
   .desk-title { display: contents; }
   .desk-title h1 { font-size: 23px; align-self: center; }
-  .summary, .intro { flex-basis: 100%; order: 3; }
+  .timestamp, .intro { flex-basis: 100%; order: 3; }
+  .intro{display:none}
   .actions .btn { padding-inline: 12px; }
 }
 @media (max-width: 364px) {

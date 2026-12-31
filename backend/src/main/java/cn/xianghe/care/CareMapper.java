@@ -13,10 +13,11 @@ public interface CareMapper {
                   boolean canReport, String issue) {}
     record Change(String summary, LocalDateTime happenedAt, String kind, String reason,
                   LocalDateTime changedAt, String by, String internalNote, String issue) {}
-    record Current(long id, long stayId, long authorId, int revision, boolean pending, boolean authorActive, LocalDateTime happenedAt) {}
+    record Current(long id, long stayId, long authorId, int revision, boolean pending, boolean authorAvailable, LocalDateTime happenedAt) {}
 
-    // 退住后原护理员已没有操作权。列表、角标和 CareService.mayInvestigate 使用相同条件。
-    String SUPERVISOR_SCOPE = "(s.discharged_at IS NOT NULL OR c.author_id<>s.nurse_id OR NOT a.active)";
+    // 重置后账号仍为 active，但在重新激活前无法接单。列表、角标和写入共用在岗条件。
+    String AUTHOR_AVAILABLE = "(a.active AND a.activated AND a.role='care')";
+    String SUPERVISOR_SCOPE = "(s.discharged_at IS NOT NULL OR c.author_id<>s.nurse_id OR NOT " + AUTHOR_AVAILABLE + ")";
 
     @Select({"""
         SELECT c.id,s.id AS stay_id,s.person_id,p.name,CONCAT(r.room_no,'-',b.position_no) AS bed,
@@ -26,7 +27,7 @@ public interface CareMapper {
         "(#{admin} AND c.pending AND " + SUPERVISOR_SCOPE + ") AS can_review,",
         "(#{admin} AND NOT c.pending AND " + SUPERVISOR_SCOPE + ") AS can_report,",
         """
-               IF(#{admin},c.issue,NULL) AS issue
+               IF(#{admin} OR c.author_id=#{nurse},c.issue,NULL) AS issue
         FROM care_record c JOIN stay s ON s.id=c.stay_id AND s.site_id=c.site_id
         JOIN person p ON p.site_id=s.site_id AND p.id=s.person_id
         JOIN account a ON a.site_id=c.site_id AND a.id=c.author_id
@@ -57,11 +58,12 @@ public interface CareMapper {
         """ + SUPERVISOR_SCOPE)
     long pendingReview(long site);
 
-    @Select("""
-        SELECT c.id,c.stay_id,c.author_id,c.revision,c.pending,a.active,c.happened_at
+    // 锁定记录并共享锁定原作者，避免处理期间重置或重新激活导致接办权限变化。
+    @Select({"SELECT c.id,c.stay_id,c.author_id,c.revision,c.pending," + AUTHOR_AVAILABLE + " AS author_available,c.happened_at",
+        """
         FROM care_record c JOIN account a ON a.site_id=c.site_id AND a.id=c.author_id
-        WHERE c.site_id=#{site} AND c.id=#{id} FOR UPDATE OF c
-        """)
+        WHERE c.site_id=#{site} AND c.id=#{id} FOR UPDATE OF c FOR SHARE OF a
+        """})
     Current lock(long site, long id);
 
     @Select("""
@@ -71,11 +73,19 @@ public interface CareMapper {
         """)
     List<Change> history(long site, long id);
 
-    @Insert("""
-        INSERT INTO care_record(site_id,stay_id,author_id,kind,happened_at,summary,internal_note)
-        VALUES(#{site},#{stay},#{actor},#{kind},#{time},#{summary},#{internal})
+    record Receipt(long id, long stayId, String fingerprint) {}
+    @Select("""
+        SELECT id,stay_id,request_fingerprint AS fingerprint FROM care_record
+        WHERE site_id=#{site} AND author_id=#{actor} AND request_id=#{requestId}
         """)
-    void add(long site, long stay, long actor, String kind, LocalDateTime time, String summary, String internal);
+    Receipt receipt(long site, long actor, String requestId);
+
+    @Insert("""
+        INSERT INTO care_record(site_id,stay_id,author_id,kind,happened_at,summary,internal_note,request_id,request_fingerprint)
+        VALUES(#{site},#{stay},#{actor},#{kind},#{time},#{summary},#{internal},#{requestId},#{fingerprint})
+        """)
+    void add(long site, long stay, long actor, String kind, LocalDateTime time, String summary, String internal,
+             String requestId, String fingerprint);
 
     @Select("SELECT LAST_INSERT_ID()")
     long lastId();

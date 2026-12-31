@@ -6,7 +6,7 @@ import org.apache.ibatis.annotations.*;
 @Mapper
 public interface AccessMapper {
     record Linked(long id,String username,String name,boolean active,boolean activated,boolean resetPending,
-                  String kinship,String scope,Boolean firstInviteIssued,Boolean firstInviteExpired) {}
+                  String kinship,String scope,Long accessVersion,Boolean firstInviteIssued,Boolean firstInviteExpired) {}
     record Grant(long accountId,String name,String kinship,String scope) {}
     record Resident(long stayId,long personId,String name,String kinship,String scope) {}
 
@@ -18,7 +18,7 @@ public interface AccessMapper {
              THEN (i.expires_at <= NOW()) END AS first_invite_expired
         """;
     @Select("""
-        SELECT a.id,a.username,a.name,a.active,a.activated,a.reset_pending,NULL AS kinship,NULL AS scope,
+        SELECT a.id,a.username,a.name,a.active,a.activated,a.reset_pending,NULL AS kinship,NULL AS scope,NULL AS access_version,
         """ + FIRST_INVITE + """
         FROM account a
         LEFT JOIN account_invitation i ON i.site_id=a.site_id AND i.account_id=a.id
@@ -27,7 +27,7 @@ public interface AccessMapper {
     Linked elder(long site,long person);
 
     @Select("""
-        SELECT a.id,a.username,a.name,a.active,a.activated,a.reset_pending,r.kinship,g.scope,
+        SELECT a.id,a.username,a.name,a.active,a.activated,a.reset_pending,r.kinship,g.scope,r.access_version,
         """ + FIRST_INVITE + """
         FROM family_relationship r JOIN account a ON a.site_id=r.site_id AND a.id=r.account_id AND a.role='family'
         LEFT JOIN account_invitation i ON i.site_id=a.site_id AND i.account_id=a.id
@@ -62,9 +62,26 @@ public interface AccessMapper {
     @Insert("""
         INSERT INTO family_relationship(site_id,person_id,account_id,kinship,verified_by)
         VALUES(#{site},#{person},#{account},#{kinship},#{actor})
-        ON DUPLICATE KEY UPDATE kinship=#{kinship},verified_by=#{actor},verified_at=NOW(),active=TRUE
+        ON DUPLICATE KEY UPDATE kinship=#{kinship},verified_by=#{actor},verified_at=NOW(),active=TRUE,access_version=access_version+1
         """)
     void link(long site,long person,long account,String kinship,long actor);
+
+    // 与当次入住锁配合，避免旧的前台界面覆盖长者后来的决定。
+    @Update("""
+        UPDATE family_relationship SET access_version=access_version+1
+        WHERE site_id=#{site} AND person_id=#{person} AND account_id=#{account}
+          AND active AND access_version=#{version}
+        """)
+    int claim(long site,long person,long account,long version);
+
+    @Update("""
+        UPDATE family_relationship SET access_version=access_version+1
+        WHERE site_id=#{site} AND active
+          AND (#{person} IS NULL OR person_id=#{person})
+          AND (#{account} IS NULL OR account_id=#{account})
+          AND (#{person} IS NOT NULL OR #{account} IS NOT NULL)
+        """)
+    void invalidate(long site,Long person,Long account);
 
     @Update("""
         UPDATE family_relationship SET active=FALSE
@@ -89,5 +106,10 @@ public interface AccessMapper {
         UPDATE stay_authorization SET revoked_at=NOW(),revoked_by=#{actor},end_reason=#{reason}
         WHERE site_id=#{site} AND account_id=#{account} AND revoked_at IS NULL
         """)
-    void closeAccount(long site,long account,long actor,String reason);
+    void revokeAccount(long site,long account,long actor,String reason);
+
+    default void closeAccount(long site,long account,long actor,String reason) {
+        revokeAccount(site,account,actor,reason);
+        invalidate(site,null,account);
+    }
 }

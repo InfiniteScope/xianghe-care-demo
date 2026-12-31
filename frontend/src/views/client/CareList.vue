@@ -4,7 +4,7 @@ import GardenSprig from './GardenSprig.vue'
 import type { Summary as Care } from '../../types'
 import { localTime } from './dates'
 
-defineProps<{ items: Care[]; elder: boolean; today: boolean }>()
+defineProps<{ items: Care[]; elder: boolean; today: boolean; awaitingRecords: boolean }>()
 const emit = defineEmits<{ detail: [item: Care] }>()
 function styleFor(kind: string) {
   if (/晨|洗/.test(kind)) return { icon: Sun, tone: 'sun' }
@@ -19,14 +19,17 @@ function styleFor(kind: string) {
 
 <template>
   <p v-if="!items.length" class="no-entries" role="status">
-    <GardenSprig class="twig"/>这一天暂时没有可查看的记录
+    <GardenSprig class="twig"/>
+    <span v-if="awaitingRecords && elder">护理员登记后，您可以点开记录查看详情，或申请核对。</span>
+    <span v-else-if="awaitingRecords">护理员登记后，您可以在这里查看授权范围内的照护摘要。</span>
+    <span v-else>这一天暂时没有可查看的记录</span>
   </p>
   <ol v-else :class="elder ? 'large-cards' : 'diary'">
     <li v-for="(item, i) in items" :key="item.id" :style="{ '--order': Math.min(i, 4) }">
       <button class="entry" @click="emit('detail', item)">
         <time :datetime="item.happenedAt">{{ localTime(item.happenedAt) }}</time>
-        <span class="badge" :class="styleFor(item.kind).tone" aria-hidden="true">
-          <component :is="styleFor(item.kind).icon" :size="elder ? 27 : 22" :stroke-width="1.8"/>
+        <span v-if="!elder" class="badge" :class="styleFor(item.kind).tone" aria-hidden="true">
+          <component :is="styleFor(item.kind).icon" :size="22" :stroke-width="1.8"/>
         </span>
         <span class="title">
           <strong>{{ item.kind }}</strong>
@@ -90,19 +93,27 @@ small {
 .diary li:first-child .entry::before { top:50% }
 .diary li:last-child .entry::before { bottom:50% }
 .large-cards {
-  --medal:51px; margin-top:14px; display:grid; gap:16px;
-  grid-template-columns:repeat(auto-fit,minmax(min(100%,22em),1fr));
+  margin-top:12px; padding:0 var(--pad); border-radius:var(--client-radius);
+  background:var(--paper); border:1px solid var(--line); box-shadow:var(--client-shadow);
 }
+.large-cards li + li { border-top:1px solid var(--line) }
 .large-cards .entry {
-  grid-template-areas:"icon title time arrow" "icon note note note"; grid-template-columns:var(--medal) 1fr auto 18px;
-  align-items:start; column-gap:15px; padding:22px; background:white; border:1px solid var(--line);
-  border-radius:var(--client-radius); height:100%; box-shadow:var(--client-shadow);
+  grid-template-areas:"time title note arrow"; grid-template-columns:4.3em minmax(5em,.5fr) minmax(0,2fr) 22px;
+  gap:8px 1em; padding:1em .15em;
 }
-.large-cards .title { align-self:start }
-.large-cards time { color:var(--g); font-size:1.08em; padding-top:2px }
-.large-cards .arrow { margin-top:.43em }
-.large-cards .note { color:#364e44; margin-top:6px }
-.large-cards small { color:#854e00; background:#fff0d3 }
+.large-cards .title { align-self:center }
+.large-cards strong { font-size:1.07em }
+.large-cards time { color:var(--g); border-right:1px solid var(--line); font-size:1.08em }
+.large-cards .arrow { width:22px; height:22px; color:var(--g) }
+.large-cards .note { color:#364e44; margin:0; align-self:center; text-wrap:pretty }
+.large-cards small { color:#854e00; background:var(--accent-soft) }
+@container(max-width:820px) {
+  .large-cards .entry {
+    grid-template-columns:auto minmax(0,1fr) 20px; grid-template-areas:"time title arrow" "note note note";
+    column-gap:.65em; padding:.85em 0;
+  }
+  .large-cards time { padding-right:.65em }
+}
 @container(max-width:630px) {
   .diary { --medal:37px; --time:47px; --gap-x:10px }
   .diary .entry { padding:17px 0; grid-template-columns:var(--time) var(--medal) minmax(0,1fr) 14px }
@@ -111,14 +122,7 @@ small {
   .diary time { font-size:1em }
   .diary strong { font-size:1.07em }
   .diary .badge svg { width:20px }
-  .large-cards { --medal:44px; gap:12px; margin-top:10px }
-  .large-cards .entry {
-    padding:16px; grid-template-columns:var(--medal) minmax(0,1fr) auto;
-    grid-template-areas:"icon title time" "note note note"; column-gap:12px; align-items:center;
-  }
-  .large-cards .title { align-self:center }
-  .large-cards .arrow { display:none }
-  .large-cards .note { margin-top:10px; text-wrap:balance }
+  .large-cards { margin-top:10px }
   .large-cards strong,.large-cards time { font-size:1.03em }
 }
 @container(max-width:329px) {
@@ -126,12 +130,13 @@ small {
   .diary .entry { grid-template-columns:var(--time) var(--medal) minmax(0,1fr); grid-template-areas:"time icon title" "time icon note" }
   .diary .arrow { display:none }
   .diary time { font-size:.92em }
-  .large-cards .entry { padding:14px; column-gap:9px }
+  .large-cards .entry { column-gap:9px }
+  .large-cards time { padding-right:9px }
 }
 @media(hover:hover) {
   .entry:hover { filter:none }
   .entry:hover strong,.entry:hover .arrow { color:var(--g) }
-  .large-cards .entry:hover { border-color:#9cbeac }
+  .large-cards .entry:hover { background:#f5faf7 }
 }
 @media(prefers-reduced-motion:no-preference) {
   li { animation:show-entry .32s cubic-bezier(.16,.75,.3,1) calc(var(--order) * 34ms) backwards }
@@ -141,7 +146,6 @@ small {
   @media(hover:hover) {
     .entry:hover .badge { transform:translateY(-2px) rotate(-4deg) }
     .entry:hover .arrow { transform:translateX(2px) }
-    .large-cards .entry:hover { box-shadow:0 6px 26px #1a473611 }
   }
   .entry:active .badge { transform:scale(.94) }
 }

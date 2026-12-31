@@ -2,15 +2,16 @@
 import { computed, ref } from 'vue'
 import { Clock3, History, PencilLine, MessageSquarePlus } from 'lucide-vue-next'
 import type { Me, Stay, Care, Change } from '../../types'
-import { api } from '../../api'
+import { api, RequestError, toast } from '../../api'
 import Modal from '../../components/Modal.vue'
 import categories from './categories'
 import { chinaTime, numberOf, stamp, stayCode, useSave, messageOf } from './common'
 
 const props = defineProps<{ me: Me; stays: Stay[]; person?: Stay; record?: Care }>()
-const emit = defineEmits<{ close: []; saved: []; reported: [id: number] }>()
+const emit = defineEmits<{ close: []; saved: []; refresh: []; reported: [id: number] }>()
 const reporting = ref(false)
 const reported = ref(false)
+const stale = ref(false)
 const issue = ref('')
 const { saving, error, submit } = useSave(() => {
   if (reporting.value && props.record) {
@@ -20,6 +21,8 @@ const { saving, error, submit } = useSave(() => {
   } else {
     emit('saved')
   }
+}, e => {
+  stale.value = e instanceof RequestError && [403, 404, 409].includes(e.status)
 })
 const editing = ref(!props.record)
 const stayId = ref(props.record?.stayId ?? props.person?.id ?? 0)
@@ -35,6 +38,48 @@ const mayCorrect = computed(() => {
     && props.record.authorId === props.me.id && stay.value.nurseId === props.me.id
 })
 const original = props.record?.happenedAt ?? chinaTime()
+// 一次打开登记表只有一个请求号。连接中断后由经办人核对，禁止自动重放。
+const requestId = props.record ? undefined : crypto.randomUUID?.()
+const receipt = ref<'draft' | 'unknown' | 'missing' | 'saved'>('draft')
+function close() {
+  if (saving.value) return
+  if (receipt.value === 'saved') emit('saved')
+  else emit('close')
+}
+async function verifyReceipt() {
+  if (saving.value || !requestId) return
+  saving.value = true
+  error.value = ''
+  try {
+    const result = await api<{saved: boolean; recordId?: number}>('/records/receipt?stayId=' + stayId.value + '&requestId=' + requestId)
+    if (result?.saved !== true && result?.saved !== false) throw new Error('回执不完整，请再次核对。')
+    receipt.value = result.saved ? 'saved' : 'missing'
+  } catch (e) {
+    receipt.value = 'unknown'
+    error.value = messageOf(e)
+  } finally {
+    saving.value = false
+  }
+}
+async function register(fields: Record<string, unknown>, name: string) {
+  saving.value = true
+  error.value = ''
+  try {
+    const id = await api<number>('/records', { ...fields, stayId: stayId.value, requestId })
+    if (!id) throw new Error('未收到登记编号')
+    toast('已为' + name + '记录' + kind.value)
+    emit('saved')
+  } catch (e) {
+    if (e instanceof RequestError && [400,401,403,404,409].includes(e.status)) {
+      receipt.value = 'draft'
+      error.value = messageOf(e)
+    } else {
+      receipt.value = 'unknown'
+    }
+  } finally {
+    saving.value = false
+  }
+}
 const date = ref(original.slice(0, 10))
 const time = ref(original.slice(11, 16))
 const kind = ref(props.record?.kind ?? '')
@@ -51,7 +96,7 @@ const versions = computed(() => history.value?.map((before, index, all) => ({
 })))
 
 function report() {
-  if (!props.record || !mayReport.value) return
+  if (!props.record || !mayReport.value || stale.value) return
   const reason = issue.value.trim()
   if (!reason || reason.length > 200) {
     error.value = '请填写 1 至 200 字的异议原因。'
@@ -79,6 +124,7 @@ async function loadHistory() {
 }
 
 function save() {
+  if (saving.value || stale.value || receipt.value === 'unknown' || receipt.value === 'saved') return
   const record = props.record
   const target = stay.value
   if (!target || (target.dischargedAt && !review.value)) return
@@ -116,16 +162,21 @@ function save() {
       error.value = review.value ? '请填写复核原因和结论。' : '请填写核对结果或更正原因。'
       return
     }
-    submit('/records/' + record.id + '/correct', { ...fields, reason: reason.value.trim(), revision: record.revision },
+    submit('/records/' + record.id + '/correct',
+      { ...fields, reason: reason.value.trim(), revision: record.revision, expectedPending: record.pending },
       review.value ? '院方复核已保存，原记录已留存' : '核对已保存，原记录已留存')
   } else {
-    submit('/records', { ...fields, stayId: target.id }, '已为' + target.name + '记录' + kind.value)
+    if (!requestId) {
+      error.value = '无法生成登记编号，请使用 HTTPS 或本机地址打开系统。'
+      return
+    }
+    void register(fields, target.name)
   }
 }
 </script>
 
 <template>
-  <Modal :title="!record ? '新增护理记录' : reporting ? '登记异议' : !editing ? '护理详情' : review ? '院方复核' : '核对与更正'" @close="!saving && emit('close')">
+  <Modal :title="!record ? '新增护理记录' : reporting ? '登记异议' : !editing ? '护理详情' : review ? '院方复核' : '核对与更正'" @close="close">
     <div v-if="record && !editing" class="stack detail">
       <div class="identity-box">
         <h3>{{ record.name }} · {{ record.kind }}</h3>
@@ -133,17 +184,18 @@ function save() {
         <p v-if="stay?.dischargedAt" class="secondary">已退住<span v-if="stay.movedOutOn"> · {{ stay.movedOutOn }} 搬离</span> · {{ stamp(stay.dischargedAt) }} 办结</p>
         <p class="row"><Clock3 :size="17"/>实际护理时间 {{ stamp(record.happenedAt) }}</p>
       </div>
-      <p v-if="record.pending" class="pending">{{ review ? '待本院护理主管复核' : '待核对' }}<span v-if="record.issue"> · {{ record.issue }}</span></p>
+      <p v-if="record.pending" class="pending">{{ review || (me.role === 'care' && !mayCorrect) ? '待本院护理主管复核' : '待核对' }}<span v-if="record.issue"> · {{ record.issue }}</span></p>
       <section><h4>照护摘要</h4><p>{{ record.summary }}</p></section>
       <section v-if="record.internalNote"><h4>内部备注 · 院内可见</h4><p>{{ record.internalNote }}</p></section>
       <p class="muted">{{ record.author }} 于 {{ stamp(record.recordedAt) }} 录入</p>
       <form v-if="reporting" class="stack report" @submit.prevent="report">
         <label class="field">异议原因
-          <textarea v-model="issue" required maxlength="200" rows="3" placeholder="记录长者反映的问题及需要核实的内容" @input="error = ''"></textarea>
+          <textarea v-model="issue" required maxlength="200" rows="3" :disabled="stale" placeholder="记录长者反映的问题及需要核实的内容" @input="error = ''"></textarea>
         </label>
         <p class="secondary">请核对入住单和原录入人。登记后可继续复核。</p>
         <p v-if="error" role="alert" class="error">{{ error }}</p>
-        <div class="row">
+        <button v-if="stale" class="btn" type="button" @click="emit('refresh')">关闭并刷新列表</button>
+        <div v-else class="row">
           <button class="btn outline" type="button" :disabled="saving" @click="reporting = false; error = ''">取消</button>
           <button class="btn" type="submit" :disabled="saving">{{ saving ? '登记中…' : '确认登记' }}</button>
         </div>
@@ -156,7 +208,7 @@ function save() {
         <PencilLine :size="18"/>{{ review ? '院方复核' : record.pending ? '核对更正' : '更正记录' }}
       </button>
       <p v-else-if="record.pending && me.role === 'care'" class="muted">此记录由交接前的护理员录入，请联系本院护理主管复核。</p>
-      <p v-else-if="record.pending" class="muted">在住期间由当前负责的原录入人核对。长者已退住、原录入人已换岗或账号已停用时，请交本院护理主管复核。</p>
+      <p v-else-if="record.pending" class="muted">在住期间由当前负责的原录入人核对。长者已退住、原录入人已换岗、账号停用或重置后尚未激活时，请交本院护理主管复核。</p>
       <button v-if="history === undefined" class="link" :disabled="fetching" @click="loadHistory">
         <History :size="17"/>{{ fetching ? '正在读取' : '查看更正历史' }}
       </button>
@@ -181,12 +233,14 @@ function save() {
     </div>
 
     <form v-else class="stack" @submit.prevent="save" @input="error = ''">
+      <fieldset class="stack" :disabled="saving || stale || receipt !== 'draft'">
       <section v-if="review && record" class="identity-box">
         <h4>原录入人　{{ record.author }}　·　复核人　{{ me.name }}</h4>
         <p v-if="record.issue" class="pending">异议内容　{{ record.issue }}</p>
         <p v-if="stay?.dischargedAt" class="secondary">本次入住已办结<span v-if="stay.movedOutOn"> · {{ stay.movedOutOn }} 搬离</span></p>
         <p class="secondary">核对无误可保留原内容，填写复核依据与结论后提交。系统保留前后版本。</p>
       </section>
+      <p v-else-if="record?.pending" class="pending">{{ record.issue || '待核对' }}。请填写核实结果，保存后将办结这条申请。</p>
       <label class="field">长者
         <select v-model.number="stayId" required :disabled="!!record || !!person">
           <option disabled :value="0">请先选择长者</option>
@@ -220,10 +274,23 @@ function save() {
       <label class="field" v-if="record">{{ review ? '复核原因与结论' : '更正原因' }}
         <input v-model="reason" maxlength="200" required :placeholder="review ? '请说明核对依据和结果' : '填写核对结果，更正前的内容将保留'">
       </label>
+      </fieldset>
+      <template v-if="receipt === 'unknown'">
+        <p role="alert" class="error">{{ error || '暂未收到登记结果。请保留此表单，联网后先核对本次登记。' }}</p>
+        <button class="btn" type="button" :disabled="saving" @click="verifyReceipt">{{ saving ? '正在核对…' : '核对本次登记' }}</button>
+      </template>
+      <template v-else-if="receipt === 'saved'">
+        <p role="status" class="identity-box">已确认本次护理记录已保存，无需重复提交。</p>
+        <button class="btn" type="button" @click="close">关闭并刷新列表</button>
+      </template>
+      <template v-else>
+      <p v-if="receipt === 'missing'" role="status">暂未查到本次登记，可使用原编号重试。</p>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
-      <button class="btn" type="submit" :disabled="saving || !stay">
-        {{ saving ? '正在保存…' : review ? '提交复核' : record ? '保存更正' : '保存护理记录' }}
+      <button v-if="stale" class="btn" type="button" @click="emit('refresh')">关闭并刷新列表</button>
+      <button v-else class="btn" type="submit" :disabled="saving || !stay">
+        {{ saving ? '正在保存…' : receipt === 'missing' ? '使用原编号重试' : review ? '提交复核' : record ? '保存更正' : '保存护理记录' }}
       </button>
+      </template>
     </form>
   </Modal>
 </template>

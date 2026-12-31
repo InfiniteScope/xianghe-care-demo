@@ -26,6 +26,12 @@ public class CareController {
         return Api.ok(service.add(actor, input));
     }
 
+    @GetMapping("/records/receipt")
+    Api<CareService.Registration> receipt(@RequestAttribute Actor actor,
+            @RequestParam(required=false) Long stayId, @RequestParam(required=false) String requestId) {
+        return Api.ok(service.receipt(actor, stayId, requestId));
+    }
+
     @PostMapping("/records/{id}/correct")
     Api<Void> correct(@RequestAttribute Actor actor, @PathVariable long id,
                       @Valid @RequestBody CareService.Correction change) {

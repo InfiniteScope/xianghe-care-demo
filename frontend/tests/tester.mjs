@@ -5,14 +5,14 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const port = Number(process.env.APP_PORT || 18080)
-assert([18080,18086].includes(port))
+assert([18080,18088].includes(port))
 const root = fileURLToPath(new URL('../../',import.meta.url))
 const base = 'http://127.0.0.1:'+port
-const output = root+'.local/v04/ui-'+port+'/'
+const output = root+'.local/v05/ui-'+port+'/'
 mkdirSync(output,{recursive:true})
 const password = process.env.XH_TESTER_PASSWORD
 assert(password,'请在本机通过环境变量提供测试入口口令')
-const credentials = Object.fromEntries(readFileSync(process.env.XH_TEST_USERS || root+'.local/users.properties','utf8')
+const credentials = Object.fromEntries(readFileSync(process.env.XH_TEST_USERS || root+'.local/v05/users.properties','utf8')
   .trim().split(/\r?\n/).map(row=>row.split('=')))
 const browser = await chromium.launch({channel:process.env.BROWSER || 'msedge',headless:true})
 const page = await browser.newPage({viewport:{width:1366,height:820}})
